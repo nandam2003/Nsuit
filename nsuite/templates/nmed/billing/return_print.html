@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ document_type }} {{ number }}</title>
+  <style>
+    @page { size: A5 landscape; margin: 6mm; }
+    body { font-family: sans-serif; font-size: 8pt; color: #17213a; }
+    h1, h2, p { margin: 1mm 0; } h1 { font-size: 15pt; } h2 { font-size: 10pt; }
+    .center { text-align: center; } .box { border: .4mm solid #39466a; padding: 2mm; }
+    .meta { display: table; width: 100%; margin: 2mm 0; }
+    .meta > div { display: table-cell; width: 50%; vertical-align: top; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: .2mm solid #596580; padding: .8mm; text-align: left; vertical-align: top; }
+    thead { display: table-header-group; } tr { page-break-inside: avoid; }
+    .sign { text-align: right; margin-top: 5mm; }
+    @media print { .screen { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="screen"><button onclick="window.print()">Print / save as PDF</button></div>
+  <div class="box">
+    {% if not agency or not party %}<p>Historical organization or customer details are unavailable for this document.</p>{% endif %}
+    <div class="center"><h2>{{ document_type|upper }}</h2><h1>{{ agency.name }}</h1><p>{{ agency.address }} | Tel: {{ agency.phone }}</p></div>
+    <p>DL 20B: {{ agency.dl_no_20b }} &nbsp; DL 21B: {{ agency.dl_no_21b }} &nbsp; GSTIN: {{ agency.gstin }}</p>
+    <div class="meta">
+      <div><strong>To: {{ party.name }}</strong><br>{{ party.address }} {{ party.city }} {{ party.pincode }}<br>GSTIN: {{ party.gstin }}<br>DL 20B: {{ party.dl_no_20b }} &nbsp; DL 21B: {{ party.dl_no_21b }}</div>
+      <div>Note No: {{ number }}<br>Date: {{ document_date|date:"d/m/Y" }}<br>Original invoice: {{ reference }}</div>
+    </div>
+    <table><thead><tr><th>Product</th><th>Batch</th><th>Exp</th><th>Qty</th><th>Free</th><th>Unit</th><th>Taxable</th><th>GST%</th><th>CGST</th><th>SGST</th><th>IGST</th><th>Amount</th></tr></thead>
+      <tbody>{% for line in lines %}<tr><td>{{ line.product }}</td><td>{{ line.batch }}</td><td>{{ line.expiry|date:"m/y" }}</td><td>{{ line.quantity }}</td><td>{{ line.free }}</td><td>{{ line.unit }}</td><td>{{ line.taxable }}</td><td>{{ line.gst }}</td><td>{{ line.cgst }}</td><td>{{ line.sgst }}</td><td>{{ line.igst }}</td><td>{{ line.total }}</td></tr>{% endfor %}</tbody>
+    </table>
+    <p>Taxable: {{ taxable }} &nbsp; CGST: {{ cgst }} &nbsp; SGST: {{ sgst }} &nbsp; IGST: {{ igst }}</p>
+    <p><strong>NET: {{ total }}</strong></p><p>In Words: {{ amount_words }}</p>
+    <div class="sign">For {{ agency.name }}<br><br>Authorised Signatory</div>
+  </div>
+</body>
+</html>

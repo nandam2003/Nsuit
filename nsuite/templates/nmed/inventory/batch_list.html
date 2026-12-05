@@ -1,0 +1,81 @@
+{% extends "core/base.html" %}
+{% block title %}Stock &amp; Batches | NMed{% endblock %}
+{% block nav_inventory %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Stock &amp; Batches</div>
+    <div class="page-header__sub">All stock batches for this organization, ordered by expiry date</div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.is_admin %}
+    <a href="{% url 'opening_stock' %}" class="btn btn-outline btn-sm">Enter Opening Stock</a>
+    {% endif %}
+    <a href="{% url 'quarantined_stock_list' %}" class="btn btn-ghost btn-sm">Quarantine</a>
+  </div>
+</div>
+
+<!-- Filter bar -->
+<div class="card" style="margin-bottom:1rem">
+  <form method="get" style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+    <div class="search-bar" style="flex:1;max-width:320px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="search" name="q" value="{{ request.GET.q }}" placeholder="Search product…" aria-label="Search product">
+    </div>
+    <!-- Status filter chips -->
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+      <a href="?" class="badge {% if not request.GET.status %}badge-blue{% else %}badge-gray{% endif %}" style="padding:.3rem .75rem;cursor:pointer;text-decoration:none">All</a>
+      <a href="?status=expired{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="badge {% if request.GET.status == 'expired' %}badge-red{% else %}badge-gray{% endif %}" style="padding:.3rem .75rem;cursor:pointer;text-decoration:none">Expired</a>
+      <a href="?status=critical{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="badge {% if request.GET.status == 'critical' %}badge-yellow{% else %}badge-gray{% endif %}" style="padding:.3rem .75rem;cursor:pointer;text-decoration:none">Critical</a>
+      <a href="?status=short{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="badge {% if request.GET.status == 'short' %}badge-blue{% else %}badge-gray{% endif %}" style="padding:.3rem .75rem;cursor:pointer;text-decoration:none">Short expiry</a>
+    </div>
+    <button type="submit" class="btn btn-outline btn-sm">Search</button>
+    {% if request.GET.q %}<a href="?{% if request.GET.status %}status={{ request.GET.status }}{% endif %}" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Product</th><th>Batch</th><th>Expiry</th>
+          <th class="col-num">MRP</th><th class="col-num">Stock</th>
+          <th>Status</th><th style="width:130px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for batch in batches %}
+        <tr>
+          <td style="font-weight:500">{{ batch.product.name }}</td>
+          <td class="td-mono">{{ batch.batch_number }}</td>
+          <td class="text-sm">{{ batch.expiry_date|date:"m/y" }}</td>
+          <td class="td-num">{{ batch.mrp }}</td>
+          <td class="td-num">{{ batch.current_qty }} <span class="text-muted">{{ batch.product.base_unit_label }}</span></td>
+          <td>
+            {% if batch.quarantine %}
+            <span class="badge badge-blue">Quarantined</span>
+            {% elif batch.is_expired %}
+            <span class="badge badge-red">Expired</span>
+            {% else %}
+            <span class="badge {% if batch.expiry_status == 'Critical' %}badge-yellow{% elif batch.expiry_status == 'Short' %}badge-blue{% else %}badge-green{% endif %}">
+              {{ batch.expiry_status }}
+            </span>
+            {% endif %}
+          </td>
+          <td>
+            {% if batch.is_expired and batch.current_qty > 0 %}
+              {% if user.can_post_invoices or user.is_superuser %}
+              <a href="{% url 'expiry_return_choices' batch.pk %}" class="btn btn-ghost btn-xs">Expiry Return</a>
+              {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" style="text-align:center;color:var(--text-s);padding:2.5rem">No matching batches.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

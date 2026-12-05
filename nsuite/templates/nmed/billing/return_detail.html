@@ -1,0 +1,15 @@
+{% extends "core/base.html" %}
+{% block title %}Credit Note {{ credit_note.credit_note_number }} | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Credit note {{ credit_note.credit_note_number }}</h1>
+  <p>Original invoice: <a href="{% url 'sales_detail' credit_note.original_invoice.pk %}">{{ credit_note.original_invoice.bill_number }}</a> | Customer: {{ credit_note.original_invoice.customer_snapshot.name }} | Date: {{ credit_note.credit_note_date }}</p>
+  <table><thead><tr><th>Product</th><th>Batch</th><th>Paid qty</th><th>Free qty</th><th>Unit</th><th>Quarantine</th><th>Credit</th></tr></thead><tbody>
+  {% for item in credit_note.items.all %}<tr><td>{{ item.product_name }}</td><td>{{ item.batch_number }}</td><td>{{ item.qty_returned }}</td><td>{{ item.free_qty_returned }}</td><td>{{ item.billing_unit_label }}</td><td>{{ item.quarantine_on_return|yesno:"Yes,No" }}</td><td>{{ item.line_total }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p>Taxable: {{ credit_note.taxable_amount }} | CGST: {{ credit_note.cgst_amount }} | SGST: {{ credit_note.sgst_amount }} | IGST: {{ credit_note.igst_amount }}</p>
+  <p><strong>Net credit: {{ credit_note.net_amount }}</strong></p>
+  <p>{{ credit_note.reason }}</p>
+  <p><a href="{% url 'sales_return_print' credit_note.pk %}">Print view</a> | <a href="{% url 'sales_return_pdf' credit_note.pk %}">PDF</a> | <a href="{% url 'sales_return_list' %}">Credit notes</a></p>
+</section>
+{% endblock %}

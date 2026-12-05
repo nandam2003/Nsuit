@@ -1,0 +1,13 @@
+{% extends "core/base.html" %}
+{% block title %}Expired Stock Return | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Expiry return: {{ batch.product.name }} / {{ batch.batch_number }}</h1>
+  <p>Select the original purchase; quantities and tax credit are limited to that purchase.</p>
+  <ul>{% for item in items %}
+    <li><a href="{% url 'purchase_return_create' item.invoice.pk %}">{{ item.invoice.bill_number }}</a> | {{ item.invoice.supplier_snapshot.name|default:"Historical details unavailable" }} | {{ item.invoice.bill_date }}</li>
+  {% empty %}<li>No linked purchase is available.</li>{% endfor %}</ul>
+  {% if batch.is_expired and batch.current_qty > 0 %}<p><a href="{% url 'unlinked_expiry_return' batch.pk %}">Return without a purchase reference</a></p>{% endif %}
+  <p><a href="{% url 'batch_list' %}">Batch inventory</a></p>
+</section>
+{% endblock %}

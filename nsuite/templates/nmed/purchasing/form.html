@@ -1,0 +1,148 @@
+{% extends "core/base.html" %}
+{% block title %}Record Purchase | NMed{% endblock %}
+{% block nav_purchase %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Record Purchase</div>
+    <div class="page-header__sub">Saving finalises the receipt, adds stock and posts the supplier ledger. Freight and adjustments attract no additional GST.</div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{% url 'purchase_list' %}" class="btn btn-ghost">Cancel</a>
+  </div>
+</div>
+
+<form method="post">
+  {% csrf_token %}
+
+  <!-- Header -->
+  <div class="card" style="margin-bottom:1rem">
+    <div class="card__header"><div class="card__title">Purchase Header</div></div>
+    {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert" style="margin-bottom:1rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
+      <div>{% for e in form.non_field_errors %}{{ e }}{% endfor %}</div>
+    </div>
+    {% endif %}
+    <div class="form-row">
+      {% for field in form %}
+        {% if not field.is_hidden %}
+        <div class="form-group">
+          {{ field.label_tag }} {{ field }}
+          {% if field.help_text %}<div class="form-hint">{{ field.help_text }}</div>{% endif %}
+          {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
+        </div>
+        {% else %}{{ field }}{% endif %}
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Line items -->
+  <div class="card" style="margin-bottom:1rem">
+    <div class="card__header">
+      <div class="card__title">Line Items</div>
+      <button type="button" id="add-line" class="btn btn-outline btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add Item
+      </button>
+    </div>
+
+    {{ formset.management_form }}
+    {% if formset.non_form_errors %}
+    <div class="alert alert-danger" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/></svg>
+      <div>{% for e in formset.non_form_errors %}{{ e }}{% endfor %}</div>
+    </div>
+    {% endif %}
+
+    <div id="purchase-lines">
+      {% for line in formset %}
+      <div class="item-fieldset">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
+          <div class="item-fieldset__legend">Item {{ forloop.counter }}</div>
+          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
+        </div>
+        <div class="form-row">{{ line.as_p }}</div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <template id="empty-line">
+      <div class="item-fieldset">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
+          <div class="item-fieldset__legend">Item</div>
+          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
+        </div>
+        <div class="form-row">{{ formset.empty_form.as_p }}</div>
+      </div>
+    </template>
+    <div class="text-sm text-muted mt-1">At least one item is required.</div>
+  </div>
+
+  <div style="display:flex;gap:.75rem">
+    <button type="submit" class="btn btn-primary" style="padding:.65rem 1.5rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+      Finalise Purchase
+    </button>
+    <a href="{% url 'purchase_list' %}" class="btn btn-ghost">Cancel</a>
+  </div>
+</form>
+
+<style>
+  .item-fieldset__legend { font-size:.78rem; font-weight:700; color:var(--text-s); text-transform:uppercase; letter-spacing:.05em; }
+  #purchase-lines p { margin:.35rem 0; }
+  #purchase-lines label { margin-top:.5rem; font-size:.82rem; }
+</style>
+
+<script>
+  const purchaseLines = document.getElementById("purchase-lines");
+  const addLine = document.getElementById("add-line");
+  const totalForms = document.getElementById("id_lines-TOTAL_FORMS");
+
+  function updateLines() {
+    const rows = Array.from(purchaseLines.querySelectorAll(".item-fieldset"));
+    rows.forEach(function (row, index) {
+      const legend = row.querySelector(".item-fieldset__legend");
+      if (legend) legend.textContent = `Item ${index + 1}`;
+      const removeBtn = row.querySelector(".remove-line");
+      if (removeBtn) removeBtn.disabled = rows.length === 1;
+      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby]").forEach(function (el) {
+        for (const attr of ["name","id","for","aria-describedby","aria-labelledby"]) {
+          if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).replace(/lines-\d+-/g, `lines-${index}-`));
+        }
+      });
+    });
+    totalForms.value = rows.length;
+    addLine.disabled = rows.length >= 100;
+  }
+
+  function updateUnitLabels(fieldset) {
+    const product = fieldset.querySelector("select[name$='-product']");
+    const unit = fieldset.querySelector("select[name$='-unit']");
+    if (!product || !unit) return;
+    const sel = product.selectedOptions[0];
+    const labels = { BOX: sel ? sel.dataset.outerUnit : "", STRIP: sel ? sel.dataset.middleUnit : "", UNIT: sel ? sel.dataset.baseUnit : "" };
+    for (const opt of unit.options) { if (labels[opt.value]) opt.textContent = labels[opt.value]; }
+  }
+
+  function appendLine() {
+    const count = Number(totalForms.value);
+    purchaseLines.insertAdjacentHTML("beforeend", document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count)));
+    updateLines();
+    updateUnitLabels(purchaseLines.lastElementChild);
+  }
+
+  addLine.addEventListener("click", appendLine);
+  purchaseLines.addEventListener("change", function (e) { if (e.target.name.endsWith("-product")) updateUnitLabels(e.target.closest(".item-fieldset")); });
+  purchaseLines.addEventListener("click", function (e) {
+    const btn = e.target.closest(".remove-line");
+    if (!btn || btn.disabled) return;
+    btn.closest(".item-fieldset").remove();
+    updateLines();
+  });
+
+  if (purchaseLines.querySelectorAll(".item-fieldset").length === 0) appendLine();
+  else updateLines();
+  purchaseLines.querySelectorAll(".item-fieldset").forEach(updateUnitLabels);
+</script>
+{% endblock %}

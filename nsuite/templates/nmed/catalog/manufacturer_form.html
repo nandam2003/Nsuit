@@ -1,0 +1,18 @@
+{% extends "core/base.html" %}
+{% block title %}Manufacturer | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{% if object %}Edit manufacturer{% else %}Add manufacturer{% endif %}</h1>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}
+      <div>
+        {{ field.label_tag }} {{ field }}
+        {% for error in field.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+      </div>
+    {% endfor %}
+    <p><button type="submit">Save</button> <a href="{% url 'manufacturer_list' %}">Cancel</a></p>
+  </form>
+</section>
+{% endblock %}

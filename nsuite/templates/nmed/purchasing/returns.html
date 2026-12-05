@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block title %}Purchase Debit Notes | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Purchase Debit Notes</h1>
+  <table><thead><tr><th>Debit note</th><th>Date</th><th>Original purchase</th><th>Supplier</th><th>Net debit</th></tr></thead><tbody>
+  {% for note in returns %}<tr><td><a href="{% url 'purchase_return_detail' note.pk %}">{{ note.debit_note_number }}</a></td><td>{{ note.debit_note_date }}</td><td>{{ note.original_invoice.bill_number|default:"Not linked" }}</td><td>{{ note.supplier_snapshot.name|default:"Historical details unavailable" }}</td><td>{{ note.net_amount }}</td></tr>
+  {% empty %}<tr><td colspan="5">No purchase returns.</td></tr>{% endfor %}
+  </tbody></table>
+  <p><a href="{% url 'purchase_list' %}">Purchase Bills</a> | <a href="{% url 'dashboard' %}">Dashboard</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "core/base.html" %}
+{% block title %}Purchase Debit Note {{ debit_note.debit_note_number }} | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Debit note {{ debit_note.debit_note_number }}</h1>
+  <p>Original purchase: {% if debit_note.original_invoice_id %}<a href="{% url 'purchase_detail' debit_note.original_invoice.pk %}">{{ debit_note.original_invoice.bill_number }}</a>{% else %}Not linked{% endif %} | Supplier: {{ debit_note.supplier_snapshot.name|default:"Historical details unavailable" }} | Date: {{ debit_note.debit_note_date }}</p>
+  <table><thead><tr><th>Product</th><th>Batch</th><th>Paid qty</th><th>Free qty</th><th>Unit</th><th>Debit</th></tr></thead><tbody>
+  {% for item in debit_note.items.all %}<tr><td>{{ item.product_name }}</td><td>{{ item.batch_number }}</td><td>{{ item.qty }}</td><td>{{ item.free_qty }}</td><td>{{ item.billing_unit_label }}</td><td>{{ item.line_total }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p>Taxable: {{ debit_note.taxable_amount }} | CGST: {{ debit_note.cgst_amount }} | SGST: {{ debit_note.sgst_amount }} | IGST: {{ debit_note.igst_amount }}</p>
+  <p><strong>Net debit: {{ debit_note.net_amount }}</strong></p>
+  <p>{{ debit_note.get_reason_display }} {{ debit_note.notes }}</p>
+  <p><a href="{% url 'purchase_return_print' debit_note.pk %}">Print view</a> | <a href="{% url 'purchase_return_pdf' debit_note.pk %}">PDF</a> | <a href="{% url 'purchase_return_list' %}">Purchase debit notes</a></p>
+</section>
+{% endblock %}

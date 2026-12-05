@@ -1,0 +1,77 @@
+{% extends "core/base.html" %}
+{% block title %}Purchase Bill {{ invoice.bill_number }} | NMed{% endblock %}
+{% block nav_purchase %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Purchase Bill {{ invoice.bill_number }}</div>
+    <div class="page-header__sub">{{ invoice.bill_date }} &mdash; {{ invoice.supplier_snapshot.name|default:"Supplier details unavailable" }}</div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.can_post_invoices or user.is_superuser %}
+    <a href="{% url 'purchase_return_create' invoice.pk %}" class="btn btn-ghost">Create Return</a>
+    {% endif %}
+    <a href="{% url 'purchase_list' %}" class="btn btn-ghost">← All Purchase Bills</a>
+  </div>
+</div>
+
+<!-- Meta -->
+<div class="card" style="margin-bottom:1rem">
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.6rem 1.5rem">
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Supplier</div><div style="font-weight:600;margin-top:.2rem">{{ invoice.supplier_snapshot.name|default:"Unavailable" }}</div></div>
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Supplier Invoice</div><div style="margin-top:.2rem;font-family:var(--font-mono)">{{ invoice.supplier_invoice_no }}</div></div>
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Date</div><div style="margin-top:.2rem">{{ invoice.bill_date }}</div></div>
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">GST Rates</div><div style="margin-top:.2rem">{% if invoice.purchase_rate_inclusive %}Inclusive{% else %}Exclusive{% endif %}</div></div>
+  </div>
+</div>
+
+<!-- Line items -->
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__header"><div class="card__title">Line Items</div></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Product</th><th>Batch</th><th>Expiry</th>
+          <th class="col-num">Qty</th><th class="col-num">Free</th>
+          <th>Unit</th><th class="col-num">Rate</th><th class="col-num">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in invoice.items.all %}
+        <tr>
+          <td style="font-weight:500">{{ item.product_name }}</td>
+          <td class="td-mono">{{ item.batch_number }}</td>
+          <td class="text-sm">{{ item.expiry_date|date:"m/y" }}</td>
+          <td class="td-num">{{ item.qty }}</td>
+          <td class="td-num">{{ item.free_qty }}</td>
+          <td class="text-sm">{{ item.billing_unit_label }}</td>
+          <td class="td-num">{{ item.purchase_rate }}</td>
+          <td class="td-num" style="font-weight:600">{{ item.line_total }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Totals -->
+<div class="card" style="max-width:420px">
+  <div class="card__title" style="margin-bottom:1rem">Purchase Summary</div>
+  <table style="font-size:.9rem">
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Gross</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.gross_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Discount</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.total_discount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Taxable</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.taxable_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">CGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.cgst_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">SGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.sgst_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">IGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.igst_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Freight</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.freight_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Adjustment</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.adjustment_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Round-off</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.round_off }}</td></tr>
+    <tr style="border-top:2px solid var(--border)">
+      <td style="padding:.6rem 0;font-weight:800;font-size:1.05rem">Net</td>
+      <td class="td-num" style="font-family:var(--font-mono);font-weight:800;font-size:1.05rem">₹{{ invoice.net_amount }}</td>
+    </tr>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,345 @@
+﻿import calendar
+import csv
+import re
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from django.core.exceptions import SuspiciousOperation
+from django.db.models import Sum
+from django.http import HttpResponse
+from django.views import View
+from django.views.generic import TemplateView
+from nsuite_core.permissions import AccountantRequiredMixin, TenantRequiredMixin
+from nsuite_core.utils.money import round2
+
+from nmed.billing.models import SalesInvoice, SalesItem, SalesReturn, SalesReturnItem
+from nmed.inventory.models import Batch, QuarantinedStock
+from nmed.purchasing.models import PurchaseInvoice, PurchaseReturn, PurchaseReturnItem
+
+
+@dataclass
+class GstSummaryRow:
+    invoice: SalesInvoice | None
+    snapshot: dict[str, str]
+    rate: Decimal
+    taxable: Decimal = Decimal("0")
+    cgst: Decimal = Decimal("0")
+    sgst: Decimal = Decimal("0")
+    igst: Decimal = Decimal("0")
+
+
+def _csv_text(value):
+    text = str(value or "")
+    if text.startswith(("\t", "\r", "\n")) or text.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def _month_range(request):
+    value = request.GET.get("month", "")
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+        raise SuspiciousOperation("A month in YYYY-MM format is required.")
+    year, month = map(int, value.split("-"))
+    try:
+        return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+    except (ValueError, OverflowError) as exc:
+        raise SuspiciousOperation("Invalid report month.") from exc
+
+
+def _response(filename):
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.write("\ufeff")
+    return response
+
+
+class ReportIndexView(AccountantRequiredMixin, TenantRequiredMixin, TemplateView):
+    template_name = "nmed/reports/index.html"
+
+
+class StockValuationView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        batches = list(
+            Batch.objects.select_related("product").filter(current_qty__gt=0)
+            .order_by("product__name", "expiry_date", "batch_number")
+        )
+        held = list(
+            QuarantinedStock.objects.filter(released_at__isnull=True)
+            .select_related("batch", "batch__product").order_by("batch__product__name", "batch__expiry_date")
+        )
+        for batch in batches:
+            if batch.product.tenant_id != request.user.tenant_id or batch.product.units_per_strip <= 0:
+                raise SuspiciousOperation("Invalid product or unit conversion on a batch.")
+        for stock in held:
+            if (
+                stock.batch.tenant_id != request.user.tenant_id
+                or stock.batch.product.tenant_id != request.user.tenant_id
+                or stock.batch.product.units_per_strip <= 0
+            ):
+                raise SuspiciousOperation("Invalid batch or unit conversion on quarantined stock.")
+        response = _response("stock-valuation.csv")
+        writer = csv.writer(response)
+        writer.writerow([
+            "Product", "Batch", "Expiry", "Quantity (base units)", "Purchase rate (base unit)",
+            "Cost value", "MRP (middle pack)", "MRP value", "Quarantined",
+        ])
+        for batch in batches:
+            cost = round2(batch.purchase_rate * batch.current_qty)
+            mrp_value = round2(batch.mrp * batch.current_qty / Decimal(batch.product.units_per_strip))
+            writer.writerow([
+                _csv_text(batch.product.name), _csv_text(batch.batch_number), batch.expiry_date.isoformat(),
+                batch.current_qty, batch.purchase_rate, cost, batch.mrp, mrp_value,
+                "Yes" if batch.quarantine else "No",
+            ])
+        for stock in held:
+            batch = stock.batch
+            writer.writerow([
+                _csv_text(batch.product.name), _csv_text(batch.batch_number), batch.expiry_date.isoformat(),
+                stock.quantity, batch.purchase_rate, round2(batch.purchase_rate * stock.quantity), batch.mrp,
+                round2(batch.mrp * stock.quantity / Decimal(batch.product.units_per_strip)), "Return holding",
+            ])
+        return response
+
+
+class SalesRegisterView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        start, end = _month_range(request)
+        invoices = SalesInvoice.objects.filter(
+            status=SalesInvoice.Status.FINAL, bill_date__range=(start, end)
+        ).order_by("bill_date", "bill_number")
+        response = _response(f"sales-register-{start:%Y-%m}.csv")
+        writer = csv.writer(response)
+        writer.writerow([
+            "Bill number", "Date", "Type", "Customer", "GSTIN", "State code", "Gross",
+            "Discount", "Taxable", "CGST", "SGST", "IGST", "Freight", "Adjustment", "Round off", "Net",
+        ])
+        for invoice in invoices:
+            customer = invoice.customer_snapshot
+            writer.writerow([
+                _csv_text(invoice.bill_number), invoice.bill_date.isoformat(), invoice.invoice_type,
+                _csv_text(customer.get("name", "")), _csv_text(customer.get("gstin", "")),
+                _csv_text(customer.get("state_code", "")), invoice.gross_amount, invoice.total_discount,
+                invoice.taxable_amount, invoice.cgst_amount, invoice.sgst_amount, invoice.igst_amount,
+                invoice.freight_amount, invoice.adjustment_amount, invoice.round_off, invoice.net_amount,
+            ])
+        return response
+
+
+class HsnSummaryView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        start, end = _month_range(request)
+        items = SalesItem.objects.filter(
+            invoice__tenant_id=request.user.tenant_id,
+            invoice__status=SalesInvoice.Status.FINAL,
+            invoice__bill_date__range=(start, end),
+        ).values("hsn_code", "gst_rate", "billing_unit").annotate(
+            quantity=Sum("qty"), free_quantity=Sum("free_qty"), taxable=Sum("taxable_value"),
+            cgst=Sum("cgst_amount"), sgst=Sum("sgst_amount"), igst=Sum("igst_amount"),
+        ).order_by("hsn_code", "gst_rate", "billing_unit")
+        response = _response(f"sales-hsn-summary-{start:%Y-%m}.csv")
+        writer = csv.writer(response)
+        writer.writerow(["HSN", "GST rate", "Unit", "Quantity", "Free quantity", "Taxable", "CGST", "SGST", "IGST"])
+        for item in items:
+            writer.writerow([
+                _csv_text(item["hsn_code"]), item["gst_rate"], item["billing_unit"],
+                item["quantity"], item["free_quantity"], item["taxable"],
+                item["cgst"], item["sgst"], item["igst"],
+            ])
+        return response
+
+
+class PurchaseRegisterView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        start, end = _month_range(request)
+        invoices = PurchaseInvoice.objects.filter(
+            status=PurchaseInvoice.Status.FINAL, bill_date__range=(start, end)
+        ).select_related("supplier").order_by("bill_date", "bill_number")
+        response = _response(f"purchase-register-{start:%Y-%m}.csv")
+        writer = csv.writer(response)
+        writer.writerow([
+            "Bill number", "Date", "Supplier invoice", "Supplier invoice date", "Supplier", "GSTIN", "Identity source",
+            "Type", "Rate convention", "Gross", "Discount", "Taxable", "CGST", "SGST", "IGST",
+            "Freight", "Adjustment", "Round off", "Net",
+        ])
+        for invoice in invoices:
+            if invoice.supplier.tenant_id != request.user.tenant_id:
+                raise SuspiciousOperation("A purchase has a cross-agency supplier.")
+            supplier = invoice.supplier_snapshot
+            source = "Snapshot"
+            if not supplier:
+                supplier = {"name": invoice.supplier.name, "gstin": invoice.supplier.gstin}
+                source = "Current master; historical snapshot unavailable"
+            writer.writerow([
+                _csv_text(invoice.bill_number), invoice.bill_date.isoformat(),
+                _csv_text(invoice.supplier_invoice_no),
+                invoice.supplier_invoice_date.isoformat() if invoice.supplier_invoice_date else "",
+                _csv_text(supplier.get("name", "")), _csv_text(supplier.get("gstin", "")), source, invoice.invoice_type,
+                "Inclusive" if invoice.purchase_rate_inclusive else "Exclusive", invoice.gross_amount,
+                invoice.total_discount, invoice.taxable_amount, invoice.cgst_amount, invoice.sgst_amount,
+                invoice.igst_amount, invoice.freight_amount, invoice.adjustment_amount, invoice.round_off,
+                invoice.net_amount,
+            ])
+        return response
+
+
+class SalesGstSummaryView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request, category):
+        if category not in ("b2b", "b2c"):
+            raise SuspiciousOperation("Unknown sales summary category.")
+        start, end = _month_range(request)
+        items = SalesItem.objects.filter(
+            invoice__tenant_id=request.user.tenant_id, invoice__status=SalesInvoice.Status.FINAL,
+            invoice__invoice_type=SalesInvoice.InvoiceType.TAX_INVOICE,
+            invoice__bill_date__range=(start, end),
+        ).select_related("invoice").order_by("invoice__bill_date", "invoice__bill_number", "gst_rate")
+        grouped = {}
+        for item in items:
+            snapshot = item.invoice.customer_snapshot
+            registered = bool(snapshot.get("gstin"))
+            if registered != (category == "b2b"):
+                continue
+            if registered:
+                key = (item.invoice_id, item.gst_rate)
+            else:
+                key = (snapshot.get("state_code", ""), item.gst_rate)
+            if key not in grouped:
+                grouped[key] = GstSummaryRow(item.invoice if registered else None, snapshot, item.gst_rate)
+            row = grouped[key]
+            row.taxable += item.taxable_value
+            row.cgst += item.cgst_amount
+            row.sgst += item.sgst_amount
+            row.igst += item.igst_amount
+        response = _response(f"sales-{category}-summary-{start:%Y-%m}.csv")
+        writer = csv.writer(response)
+        writer.writerow(["Bill number", "Date", "Customer", "GSTIN", "State code", "GST rate", "Taxable", "CGST", "SGST", "IGST"])
+        for row in grouped.values():
+            invoice = row.invoice
+            snapshot = row.snapshot
+            writer.writerow([
+                _csv_text(invoice.bill_number) if invoice else "", invoice.bill_date.isoformat() if invoice else "",
+                _csv_text(snapshot.get("name", "")) if invoice else "",
+                _csv_text(snapshot.get("gstin", "")) if invoice else "",
+                _csv_text(snapshot.get("state_code", "")), row.rate, row.taxable, row.cgst, row.sgst, row.igst,
+            ])
+        return response
+
+
+class CreditNoteRegisterView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        start, end = _month_range(request)
+        items = SalesReturnItem.objects.filter(
+            return_invoice__tenant_id=request.user.tenant_id,
+            return_invoice__status=SalesReturn.Status.FINAL,
+            return_invoice__credit_note_date__range=(start, end),
+            return_invoice__original_invoice__tenant_id=request.user.tenant_id,
+            original_item__tenant_id=request.user.tenant_id,
+        ).select_related("return_invoice", "return_invoice__original_invoice", "original_item").order_by(
+            "return_invoice__credit_note_date", "return_invoice__credit_note_number"
+        )
+        response = _response(f"sales-credit-notes-{start:%Y-%m}.csv")
+        writer = csv.writer(response)
+        writer.writerow(["Credit note", "Date", "Original invoice", "Customer", "GSTIN", "Identity source", "HSN", "GST rate", "Taxable", "CGST", "SGST", "IGST", "Credit"])
+        for item in items:
+            note = item.return_invoice
+            customer = note.customer_snapshot or note.original_invoice.customer_snapshot
+            source = "Snapshot" if note.customer_snapshot else "Original invoice; note snapshot unavailable"
+            writer.writerow([
+                _csv_text(note.credit_note_number), note.credit_note_date.isoformat(),
+                _csv_text(note.original_invoice.bill_number), _csv_text(customer.get("name", "")),
+                _csv_text(customer.get("gstin", "")), source, _csv_text(item.original_item.hsn_code),
+                item.gst_rate, item.taxable_value, item.cgst_amount, item.sgst_amount,
+                item.igst_amount, item.line_total,
+            ])
+        return response
+
+
+
+# ── Profit & Loss ──────────────────────────────────────────────────────────
+
+class PnlReportView(AccountantRequiredMixin, TenantRequiredMixin, TemplateView):
+    template_name = "nmed/reports/pnl.html"
+
+    def get_context_data(self, **kwargs):
+        from nmed.reports.pnl_service import monthly_pnl, pnl_for_range
+
+        ctx = super().get_context_data(**kwargs)
+        tenant_id = self.request.user.tenant_id
+        months = monthly_pnl(tenant_id, months=12)
+        today = date.today()
+        ytd = pnl_for_range(tenant_id, date(today.year, 1, 1), today)
+        ctx["months"] = months
+        ctx["ytd"] = ytd
+        return ctx
+
+
+class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        from django.http import JsonResponse
+
+        from nmed.reports.pnl_service import monthly_pnl
+
+        try:
+            months_param = int(request.GET.get("months", 12))
+        except (TypeError, ValueError):
+            months_param = 12
+        months_param = max(1, min(24, months_param))
+        rows = monthly_pnl(request.user.tenant_id, months=months_param)
+        return JsonResponse({
+            "data": [
+                {
+                    "label": r.label,
+                    "revenue": float(r.revenue),
+                    "cogs": float(r.cogs),
+                    "profit": float(r.gross_profit),
+                }
+                for r in rows
+            ]
+        })
+
+
+class PnlCsvView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        from nmed.reports.pnl_service import monthly_pnl
+
+        rows = monthly_pnl(request.user.tenant_id, months=12)
+        resp = _response("profit-loss.csv")
+        writer = csv.writer(resp)
+        writer.writerow(["Period", "Revenue (Taxable)", "COGS (Taxable)", "Gross Profit", "Margin %", "Sales Net", "Purchase Net"])
+        for r in rows:
+            writer.writerow([_csv_text(r.label), r.revenue, r.cogs, r.gross_profit, r.profit_pct, r.sales_net, r.purchase_net])
+        return resp
+
+class DebitNoteRegisterView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    def get(self, request):
+        start, end = _month_range(request)
+        items = PurchaseReturnItem.objects.filter(
+            return_invoice__tenant_id=request.user.tenant_id,
+            return_invoice__status=PurchaseReturn.Status.FINAL,
+            return_invoice__debit_note_date__range=(start, end),
+            return_invoice__supplier__tenant_id=request.user.tenant_id,
+        ).select_related("return_invoice", "return_invoice__original_invoice", "return_invoice__supplier", "original_item").order_by(
+            "return_invoice__debit_note_date", "return_invoice__debit_note_number"
+        )
+        response = _response(f"purchase-debit-notes-{start:%Y-%m}.csv")
+        writer = csv.writer(response)
+        writer.writerow(["Debit note", "Date", "Original purchase", "Supplier", "GSTIN", "Identity source", "HSN", "GST rate", "Taxable", "CGST", "SGST", "IGST", "Debit"])
+        for item in items:
+            note = item.return_invoice
+            if item.original_item_id and item.original_item.tenant_id != request.user.tenant_id:
+                raise SuspiciousOperation("A debit note item references another agency.")
+            supplier = note.supplier_snapshot
+            source = "Snapshot"
+            if not supplier:
+                supplier = {"name": note.supplier.name, "gstin": note.supplier.gstin}
+                source = "Current master; historical snapshot unavailable"
+            writer.writerow([
+                _csv_text(note.debit_note_number), note.debit_note_date.isoformat(),
+                _csv_text(note.original_invoice.bill_number if note.original_invoice_id else ""),
+                _csv_text(supplier.get("name", "")), _csv_text(supplier.get("gstin", "")), source,
+                _csv_text(item.original_item.hsn_code if item.original_item_id else ""),
+                item.gst_rate, item.taxable_value, item.cgst_amount, item.sgst_amount,
+                item.igst_amount, item.line_total,
+            ])
+        return response
+

@@ -1,0 +1,12 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path("", views.BatchListView.as_view(), name="batch_list"),
+    path("opening/", views.OpeningStockView.as_view(), name="opening_stock"),
+    path("quarantine/", views.QuarantinedStockListView.as_view(), name="quarantined_stock_list"),
+    path("quarantine/<uuid:pk>/release/", views.QuarantinedStockReleaseView.as_view(), name="quarantine_release"),
+    path("<uuid:pk>/expiry-return/", views.ExpiryReturnChoicesView.as_view(), name="expiry_return_choices"),
+]
+

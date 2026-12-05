@@ -1,0 +1,27 @@
+{% extends "core/base.html" %}
+{% block title %}Create Purchase Debit Note | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Return for purchase {{ invoice.bill_number }}</h1>
+  <p>Quantities use the original purchase unit. The return is limited to the original purchase quantities and current batch stock.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}{% if field.is_hidden %}{{ field }}{% else %}<div>{{ field.label_tag }} {{ field }}</div>{% endif %}{% for error in field.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}{% endfor %}
+    {{ formset.management_form }} {{ formset.non_form_errors }}
+    <div id="return-lines">{% for line in formset %}<fieldset><legend>Returned item</legend>{{ line.as_p }}</fieldset>{% endfor %}</div>
+    <template id="empty-line"><fieldset><legend>Returned item</legend>{{ formset.empty_form.as_p }}</fieldset></template>
+    <p><button type="button" id="add-line">Add item</button></p>
+    <p><button type="submit">Finalise debit note</button> <a href="{% url 'purchase_detail' invoice.pk %}">Cancel</a></p>
+  </form>
+</section>
+<script>
+  document.getElementById("add-line").addEventListener("click", function () {
+    const total = document.getElementById("id_lines-TOTAL_FORMS");
+    const count = Number(total.value);
+    if (count >= 100) return;
+    document.getElementById("return-lines").insertAdjacentHTML("beforeend", document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count)));
+    total.value = count + 1;
+  });
+</script>
+{% endblock %}

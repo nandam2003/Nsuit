@@ -1,0 +1,212 @@
+{% extends "core/base.html" %}
+{% block title %}Profit &amp; Loss | NMed{% endblock %}
+{% block nav_reports %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Profit &amp; Loss Report</div>
+    <div class="page-header__sub">
+      Revenue = sales taxable amount minus credit notes &bull;
+      Purchase cost = purchase taxable amount minus debit notes &bull;
+      All figures exclude GST and discounts are already removed.
+    </div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{% url 'pnl_csv' %}" class="btn btn-outline btn-sm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </a>
+    <a href="{% url 'report_index' %}" class="btn btn-ghost btn-sm">← Reports</a>
+  </div>
+</div>
+
+<div class="alert alert-info" style="max-width:860px">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <span>These are working estimates only. Purchase cost uses taxable cost from purchase invoices (weighted-average is not applied here). Have a qualified accountant review before any financial decisions.</span>
+</div>
+
+<!-- YTD summary strip -->
+<div class="stat-grid" style="margin-bottom:1.5rem">
+  <div class="stat-card">
+    <div class="stat-card__icon stat-card__icon-blue">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">YTD Revenue</div>
+      <div class="stat-card__value" style="font-size:1.2rem">₹{{ ytd.revenue|floatformat:0 }}</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card__icon stat-card__icon-yellow">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">Year-to-date purchase cost</div>
+      <div class="stat-card__value" style="font-size:1.2rem">₹{{ ytd.cogs|floatformat:0 }}</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card__icon {% if ytd.gross_profit >= 0 %}stat-card__icon-green{% else %}stat-card__icon-red{% endif %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">YTD Gross Profit</div>
+      <div class="stat-card__value {% if ytd.gross_profit >= 0 %}text-success{% else %}text-danger{% endif %}" style="font-size:1.2rem">₹{{ ytd.gross_profit|floatformat:0 }}</div>
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card__icon {% if ytd.profit_pct >= 0 %}stat-card__icon-green{% else %}stat-card__icon-red{% endif %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">YTD Margin</div>
+      <div class="stat-card__value {% if ytd.profit_pct >= 0 %}text-success{% else %}text-danger{% endif %}" style="font-size:1.2rem">{{ ytd.profit_pct }}%</div>
+    </div>
+  </div>
+</div>
+
+<!-- Chart -->
+<div class="card" style="margin-bottom:1.25rem">
+  <div class="card__header">
+    <div class="card__title">Last 12 Months — Revenue vs Purchase Cost vs Profit</div>
+    <div style="display:flex;gap:.4rem">
+      <button class="btn btn-ghost btn-xs chart-type-btn active" data-type="bar">Bar</button>
+      <button class="btn btn-ghost btn-xs chart-type-btn" data-type="line">Line</button>
+    </div>
+  </div>
+  <div style="position:relative;height:320px">
+    <canvas id="pnl-chart" aria-label="Monthly profit and loss chart"></canvas>
+  </div>
+</div>
+
+<!-- Monthly table -->
+<div class="card">
+  <div class="card__header"><div class="card__title">Monthly Breakdown</div></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Period</th>
+          <th class="col-num">Revenue (₹)</th>
+          <th class="col-num">Purchase Cost (₹)</th>
+          <th class="col-num">Gross Profit (₹)</th>
+          <th class="col-num">Margin %</th>
+          <th class="col-num">Sales Net (₹)</th>
+          <th class="col-num">Purchase Net (₹)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in months %}
+        <tr>
+          <td style="font-weight:600">{{ m.label }}</td>
+          <td class="td-num">{{ m.revenue|floatformat:2 }}</td>
+          <td class="td-num">{{ m.cogs|floatformat:2 }}</td>
+          <td class="td-num {% if m.gross_profit >= 0 %}text-success{% else %}text-danger{% endif %}" style="font-weight:700">
+            {{ m.gross_profit|floatformat:2 }}
+          </td>
+          <td class="td-num {% if m.profit_pct >= 0 %}text-success{% else %}text-danger{% endif %}">
+            {{ m.profit_pct }}%
+          </td>
+          <td class="td-num text-muted">{{ m.sales_net|floatformat:2 }}</td>
+          <td class="td-num text-muted">{{ m.purchase_net|floatformat:2 }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" style="text-align:center;color:var(--text-s);padding:2rem">No data yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha256-oVuKmLV7hVLQnFiNIoaXQFHHUzRkKrAT4gYE2jv6/8=" crossorigin="anonymous"></script>
+<script>
+(function() {
+  const labels = [{% for m in months %}"{{ m.label }}"{% if not forloop.last %},{% endif %}{% endfor %}];
+  const revenue = [{% for m in months %}{{ m.revenue }}{% if not forloop.last %},{% endif %}{% endfor %}];
+  const cogs    = [{% for m in months %}{{ m.cogs }}{% if not forloop.last %},{% endif %}{% endfor %}];
+  const profit  = [{% for m in months %}{{ m.gross_profit }}{% if not forloop.last %},{% endif %}{% endfor %}];
+
+  const ctx = document.getElementById('pnl-chart').getContext('2d');
+  let currentType = 'bar';
+  let chart = buildChart(currentType);
+
+  function buildChart(type) {
+    if (chart) chart.destroy();
+    return new Chart(ctx, {
+      type: type,
+      data: {
+        labels,
+        datasets: [
+          {
+            label: 'Revenue',
+            data: revenue,
+            backgroundColor: 'rgba(36,87,160,0.75)',
+            borderColor: '#2457a0',
+            borderWidth: type === 'line' ? 2 : 0,
+            tension: 0.35,
+            fill: type === 'line',
+            pointRadius: 4,
+          },
+          {
+            label: 'Purchase Cost',
+            data: cogs,
+            backgroundColor: 'rgba(180,83,9,0.65)',
+            borderColor: '#b45309',
+            borderWidth: type === 'line' ? 2 : 0,
+            tension: 0.35,
+            fill: false,
+            pointRadius: 4,
+          },
+          {
+            label: 'Gross Profit',
+            data: profit,
+            backgroundColor: profit.map(v => v >= 0 ? 'rgba(23,132,74,0.8)' : 'rgba(185,28,28,0.75)'),
+            borderColor: '#17844a',
+            borderWidth: type === 'line' ? 2 : 0,
+            tension: 0.35,
+            fill: false,
+            pointRadius: 4,
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'top', labels: { font: { size: 12 } } },
+          tooltip: {
+            callbacks: {
+              label: ctx => `${ctx.dataset.label}: ₹${ctx.parsed.y.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+          y: {
+            ticks: {
+              font: { size: 11 },
+              callback: v => '₹' + (v >= 1000 ? (v/1000).toFixed(1)+'k' : v)
+            }
+          }
+        }
+      }
+    });
+  }
+
+  document.querySelectorAll('.chart-type-btn').forEach(btn => {
+    btn.addEventListener('click', function() {
+      document.querySelectorAll('.chart-type-btn').forEach(b => b.classList.remove('active'));
+      this.classList.add('active');
+      currentType = this.dataset.type;
+      chart = buildChart(currentType);
+    });
+  });
+})();
+</script>
+<style>
+  .chart-type-btn.active { background: var(--accent); color: #fff; }
+</style>
+{% endblock %}

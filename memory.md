@@ -1,0 +1,277 @@
+# NMed implementation handoff
+
+Last updated: 2026-12-03 (dashboard quick-start shortcuts & single-field customer
+search combobox on the sales bill form). This is a development handoff, not a
+claim that the application is ready for medical, inventory, accounting, or GST use.
+
+## References and direction
+
+- `C:\Users\rishi\OneDrive\Desktop\Medical Billing Agency - Technical Implementation Plan.pdf`
+  describes the billing workflow, tax math, inventory, reports, and phased roadmap.
+- `C:\Users\rishi\OneDrive\Desktop\NSuit_NMed_Stage1.md` gives a more detailed
+  NSuit/NMed architecture, questions and phase breakdown. Its questions and
+  recommendations are not by themselves evidence of user approval.
+- `C:\Users\rishi\OneDrive\Desktop\medical_agency_bill.jpeg` is the sample bill:
+  landscape Bill of Supply with agency and customer details, MFR, HSN, product,
+  pack, batch, expiry, MRP, qty, free qty, rate, discount, amount and totals.
+- Preserve existing work and update this file after each substantive increment.
+  Do not include passwords, real customer details, or other sensitive data here.
+
+## Verified implementation status
+
+Assessment is based on the source tree and tests, not on features suggested by
+model docstrings. No reliable percentage can be inferred from model count.
+
+| Area | Status |
+| --- | --- |
+| Project scaffold | Django settings, URL routing, custom user, tenant context, DRF schema configuration, django-q2 configuration and dependencies exist. Startup system checks pass. |
+| Database | The user updated PostgreSQL credentials. The missing local `nsuite_dev` database was created and all current migrations were applied, including `nsuite_core.0002_document_guards`. Tests also use isolated SQLite or temporary PostgreSQL databases. |
+| Login/dashboard | Login, POST logout, stock alerts and navigation are implemented. The dashboard warns when no agency is assigned. |
+| Manufacturer master | Tenant-scoped searchable list and administrator-only create/edit, with duplicate-code validation and inactive status. No pagination, delete or manufacturer detail page yet. |
+| Other masters | Tenant profile and searchable party, HSN and product list/create/edit screens exist, with administrator-only writes and tenant-scoped product relations. Tenant creation is restricted to superusers in Django admin; tenant deletion through admin is disabled. Pagination, detail/delete pages, broader validation and a complete onboarding flow remain. |
+| Inventory and purchasing | Searchable batches, opening stock and multi-line purchase entry are implemented, including tax-inclusive/exclusive rates, free units, freight/adjustments, weighted-average cost, stock movements and supplier ledger. Purchase cancellation is not implemented. |
+| Sales and PDF | Sales entry/posting supports FEFO-ordered batch choices, billed/free units, line/bill discounts, GST, stock deductions, ledger, snapshots and duplicate-submission protection. Client-side customer/batch filtering, projected credit-limit warnings, server-calculated live estimates, F2 product search and Alt+S finalization work. Invoice and return-note A5 PDFs render with WeasyPrint; single/multi-page output and a synthetic sample were checked. Server-side HTMX typeahead and full keyboard-first UX remain. |
+| Ledger and returns | Partial sales and purchase returns post notes, stock and ledger entries; returned stock can be held separately in quarantine and released. Vouchers support receipts, supplier payments, customer refunds and optional allocations to credit sales or purchases; party balances and basic ageing exist. Cancellation is not implemented. |
+| Expiry and reports | Live dashboard counts, a daily scan job and an idempotent scheduler command exist. The daily schedule is registered, but requires `qcluster` to run. CSV sales, purchase, HSN, B2B/B2C working summaries, separate credit/debit note registers and stock valuation exist; they are not official GST filing formats. |
+| API / operations | JWT token/refresh, tenant-scoped product, batch, party, sales, purchase, return and voucher endpoints and OpenAPI schema exist. GitHub Actions runs Ruff and PostgreSQL/PDF tests. An installable PWA shell provides a generic offline notice, not offline business data or transactions. S3 PDF storage, automated backups, field-order workflows and deployment/observability verification remain. |
+
+## Work completed in this continuation
+
+- Corrected invalid Django string model references (`app_label.ModelName`) so
+  Django loads the existing models. Declared and installed the previously missing
+  `djangorestframework-simplejwt` dependency in the project virtual environment.
+- Generated and applied migrations to the newly created local development DB.
+- Added isolated SQLite test settings and the login/dashboard templates. Fixed
+  the post-login redirect to the existing dashboard.
+- Cleared tenant context in middleware even when a view raises. Fixed
+  `RoleRequiredMixin` to authorize **before** dispatching the view.
+- Added manufacturer list/create/edit with tenant filtering, agency assignment
+  on creation, admin-only writes, validation and focused tests.
+- Added searchable HSN/product/party masters, agency profile editing,
+  superuser-only tenant admin, and focused role and cross-tenant relation tests.
+- Added Decimal tax/rounding services used by sales and purchase posting.
+- Added searchable inventory, audited opening-stock entry, tenant-specific
+  expiry classifications and dashboard alerts. Existing batches with conflicting
+  expiry or rates are rejected rather than silently overwritten.
+- Added purchase entry, supplier ledger posting, sales posting,
+  FEFO-ordered billing, customer/agency snapshots, and print/PDF endpoints.
+  Atomic stock and invoice-number locking are exercised on PostgreSQL.
+- Added partial customer invoice settlements, vouchers, balances and ageing, and
+  submission keys to prevent duplicate sales and vouchers.
+- Added customer refunds, partial sales/purchase returns, quarantine releases,
+  scheduled expiry snapshots, CSV working reports and JWT API endpoints.
+- Added database guards for finalized document/item mutations, stock movements,
+  vouchers and allocations; ledger entries permit running-balance recalculation.
+- Added PostgreSQL CI with a uniquely named test database and project-wide Ruff;
+  safe pre-existing import issues were corrected to make lint enforceable.
+- Fixed blank extra invoice rows discovered during a browser end-to-end check.
+- Sales billing and purchase receipt start with one required item and support
+  removing unsaved rows while retaining at least one. Remaining rows are
+  reindexed for preview and submission; sales browser testing confirmed totals,
+  stock and ledger entries.
+- Purchase and unlinked-expiry-return line discounts are optional and normalize
+  blank or omitted values to zero. Purchase GST is also optional and defaults
+  from the selected product, while explicit GST remains an override.
+- Product creation exposes a selectable base unit. Purchase, sales, opening
+  stock, inventory, returns and saved documents display that product-specific
+  unit while retaining BOX/STRIP/UNIT internally for stock conversion.
+- Added client-side customer/batch filtering and billing keyboard shortcuts;
+  verified search, selection reset, dynamic rows and posting in a synthetic browser.
+- Added a read-only live invoice estimate using the same Decimal calculation as
+  final posting; verified estimate and final amount in the browser and tests.
+- Billing now derives a default rate from the batch's per-base-unit sale rate
+  and selected unit using exact integer arithmetic; operators may override it.
+- Billing previews warn when a credit sale would exceed the customer's limit;
+  warnings do not block posting.
+- Purchase freight and adjustments are included in totals and supplier ledger;
+  no additional GST or cost allocation is applied to those charges.
+- Agency/party forms check GSTIN, state code, PAN and Aadhaar formats and
+  GSTIN/state/PAN consistency. These checks do not verify government records
+  or GSTIN/Aadhaar check digits.
+- Product packaging fields cannot be edited after a batch exists, and opening
+  balances cannot be edited after ledger posting; PostgreSQL race tests cover
+  simultaneous posting and edits.
+- Opening-stock submissions now use immutable movement references as
+  idempotency keys; replaying a form cannot double the quantity.
+- Added supplier payment allocations and purchase ageing, with PostgreSQL
+  concurrency tests. Migrations `ledger.0005` and `ledger.0006` were applied
+  successfully to the development database.
+- Added expiry returns without an original purchase reference, including for
+  expired opening stock. The operator must supply the supplier, agreed
+  tax-exclusive credit rate and GST; these entries require accountant review.
+- Verified a real django-q worker processed an expiry scan against an isolated
+  PostgreSQL database; the worker and test database were removed afterward.
+- Added an installable PWA shell that caches only a generic offline page, and
+  added `no-store` headers to authenticated and JWT token responses. Browser
+  testing verified the offline fallback and that no business pages were cached.
+- Installed checksum-verified official WeasyPrint 70.0 native libraries inside
+  this project's virtual environment. The PDF test renders a real single-page A5
+  invoice and verifies page size and extracted text.
+
+## Validation and blockers
+
+- `D:\NSuit\venv\Scripts\python.exe D:\NSuit\nsuite\manage.py check` passed.
+- SQLite tests cover isolated migrations and application workflows. SQLite
+  skips locking tests and cannot validate PostgreSQL concurrency semantics.
+- `makemigrations --check --dry-run --settings=config.settings.test` found no
+  model changes. Targeted Ruff checks on the new workflow files passed.
+- All 118 tests passed against a uniquely named temporary PostgreSQL database,
+  including stock, sales, returns and payment allocation concurrency. The
+  temporary test database was removed. A synthetic browser session verified
+  login, F2, Alt+S and a complete sale.
+- The configured `nsuite_dev` database is reachable and migrated. No agency,
+  user or business records were created in it; a superuser must be created by
+  the operator. Tests warn that `nsuite\staticfiles` does not exist.
+- Local PDF rendering uses native libraries in
+  `D:\NSuit\venv\Tools\weasyprint\onedir\weasyprint\_internal`. Rebuilding the
+  virtual environment requires reinstalling native Pango/GTK libraries or
+  setting `WEASYPRINT_DLL_DIRECTORIES`; see README. A synthetic PDF was visually
+  checked against the sample's structure; agency-specific print requirements
+  still need user verification.
+- Project-wide Ruff passes. The CI-equivalent pytest command passed 118 tests
+  against a uniquely named PostgreSQL database; the GitHub-hosted workflow has
+  not been run from this non-Git workspace.
+- The existing venv reports Python 3.15.0 and Django 5.2.19; production runtime
+  compatibility has not been established.
+
+## Important constraints and risks for the next model
+
+- Tenant manager scoping is not a complete isolation boundary: cross-tenant
+  foreign keys and writes need explicit validation in forms/services, and
+  `unscoped_objects` must be restricted to intentional system work.
+- New business workflows must check authorization before mutation, use atomic
+  transactions, validate linked objects belong to the same tenant, and test
+  cross-tenant rejection. PostgreSQL/SQLite triggers guard final documents,
+  items, stock movements, vouchers, allocations and ledger financial fields.
+  They do not replace service validation or protect against privileged SQL.
+  SQLite table-rebuilding migrations can discard triggers: future migrations
+  touching guarded tables must explicitly preserve/reinstall them and test both
+  backends. Current guards disallow edits/cancellation of finalized documents;
+  a safe cancellation workflow will require a deliberate guard migration.
+- `PurchaseItem` has snapshots and a batch FK but no product FK. The current
+  purchase workflow creates finalized invoices directly and links batches;
+  draft purchase editing would require a deliberate model change.
+- `Product` models three packaging units and the purchase model supports
+  inclusive or exclusive rates, while the reference documents contain pending
+  business decisions. Do not treat model comments as confirmation. Clarify
+  decisions that materially affect tax, units, permissions and document format.
+- Real billing still requires review by a qualified GST/accounting professional,
+  including tax treatment, document requirements, numbering, adjustments,
+  returns, snapshots and ledger semantics. Historical documents created before
+  snapshot migrations may lack party/agency details; reports flag fallbacks.
+- Opening stock locks the product before the batch. Purchase and sales posting
+  lock tenant, party, product and batch in that order. Future posting workflows
+  must use compatible lock ordering. Opening stock does not post a supplier
+  ledger entry.
+- Sales bill-level discount is proportionally allocated after line discounts and
+  before GST; rounding residuals are allocated by largest remainder. Rates are
+  tax-exclusive, and freight and adjustments are added without additional GST.
+  Purchase valuation uses a weighted average tax-exclusive taxable cost across
+  paid and free base units. Inclusive purchase tax splits may differ by one
+  paise between CGST and SGST to preserve the quoted total. These are
+  assumptions requiring accounting review.
+  The tax helper treats an unregistered buyer as local as stated in the plan;
+  this must be reviewed before real interstate sales.
+- Invoice ageing subtracts explicit receipt allocations and sales credit notes;
+  unallocated receipts affect the party balance but not a specific invoice.
+  Supplier ageing similarly uses payment allocations and debit notes. The UI
+  allocates at most one document per voucher; the service/API support multiple
+  allocations. Return credits cover line amounts only, not original
+  invoice freight, adjustments or round-off, and can leave residual balances.
+- Separately quarantined customer returns cannot currently be returned directly
+  to suppliers. Unlinked expiry return items do not snapshot an HSN in debit-note
+  CSV output. Customer refunds are manual vouchers, not automatic payouts.
+- Sales and purchase posting format numbers as prefix/FY/sequence (using
+  hyphens); the older `InvoiceSequence.next_number` method does not include FY.
+  Confirm legal numbering requirements before deployment.
+
+## UI redesign (2026-11-28)
+
+All Django templates were rebuilt with a cohesive design system. No Python/model/URL changes were made.
+
+- **base.html**: Fixed sidebar navigation with section groupings (Masters, Stock, Transactions, Finance, Settings), top header bar with sign-out, CSS design token system (--brand, --accent, --bg, --surface, --border, --radius, etc.), responsive sidebar that collapses to icon-only on narrow screens, alert/message rendering, button/badge/table/form utility classes.
+- **login.html**: Centred card with logo, inline error alert.
+- **dashboard.html**: 4-KPI stat strip (expired/critical/short/low-stock), quick-action grid grouped by area (Masters, Inventory, Purchasing, Sales, Finance), development disclaimer.
+- **master_list.html / master_form.html**: Search bar with clear, table with styled edit buttons, form with error alerts and grouped layout.
+- **billing/list.html, detail.html, form.html**: Invoice list with status badges, detail with meta panel + totals card, form with card-based header + item fieldsets + live-estimate preview panel (rich structured layout vs single text line).
+- **purchasing/list.html, detail.html, form.html**: Same pattern as billing.
+- **inventory/batch_list.html**: Filter chips (All/Expired/Critical/Short), status-coloured badges.
+- **ledger/vouchers.html, outstanding.html**: Voucher list with type badge, ageing tables with day-bucket coloured badges.
+- **reports/index.html**: Card-per-report grid with inline month pickers and download buttons, warning alert.
+
+All templates passed `manage.py check` (0 issues) after the redesign. No existing JavaScript logic (keyboard shortcuts, preview fetch, unit labels, formset management) was removed — it was preserved and adapted to the new HTML structure (`.item-fieldset` class instead of `fieldset` element).
+
+## Profit & Loss report & dashboard widget (2026-11-29)
+
+- Added `nmed/reports/pnl_service.py` (`pnl_for_range`, `monthly_pnl`, `PnLMonth`) calculating working monthly P&L from finalised documents excluding GST and after discounts:
+  - Revenue = `SalesInvoice.taxable_amount` minus `SalesReturnItem.taxable_value`
+  - COGS = `PurchaseInvoice.taxable_amount` minus `PurchaseReturnItem.taxable_value`
+  - Gross Profit = Revenue - COGS (freight/adjustments excluded from COGS; weighted-average inventory cost is not used here)
+- Added `PnlReportView` (`/reports/pnl/`), `PnlJsonView` (`/reports/pnl.json`), and `PnlCsvView` (`/reports/pnl.csv`), all guarded by `AccountantRequiredMixin` and `TenantRequiredMixin`.
+- Added `templates/nmed/reports/pnl.html` with YTD summary cards, interactive Chart.js bar/line toggle chart, and 12-month breakdown table.
+- Added the Profit & Loss card to `templates/nmed/reports/index.html` with links to the interactive report and CSV export.
+- Added the 6-month Profit & Loss chart widget (`#dash-pnl-chart` + 6-month summary cards) to `templates/core/dashboard.html` for users with `can_manage_payments` or `is_superuser`.
+
+## Application naming & navigation (2026-11-29)
+
+- The application brand is now **NMed**; the browser title and login/PWA shell no longer use the “NSuit NMed” label.
+- The shared header presents `NMed · Medical ERP`.
+- Navigation now uses outcome-oriented section names:
+  - Setup: manufacturers, medicines and products, tax codes, and customers/suppliers.
+  - Stock: stock and batch inventory.
+  - Transactions: purchase bills, purchase debit notes, sales bills, and credit notes.
+  - Finance: payments and receipts, receivables and payables, and reports.
+  - Settings: organization profile.
+- `Party` remains an internal model name for customer/supplier records; customer-facing headings use “Customers & Suppliers” or the context-specific “Customer / Supplier” label.
+- `Agency` remains an internal tenant/model concept where compatibility requires it, but visible organization headings and warnings use “Organization”.
+- Purchase and sales terminology now distinguishes **Purchase Bills** / **Sales Bills**, with “Record Purchase” and “Create Sales Bill” as clear action labels.
+
+## Dashboard quick-start & single-field customer search (2026-12-03)
+
+- Left-hand sidebar (`templates/core/base.html`): added a **"Quick Actions"**
+  nav section, shown right after "Overview" (before "Setup"), with two
+  prominently styled (`.nav-item--primary`, solid accent background) links —
+  **New Sales Bill** (`sales_create`) and **New Purchase Entry**
+  (`purchase_create`) — gated by `user.can_post_invoices or user.is_superuser`,
+  matching the permission check already used elsewhere for these actions.
+- Dashboard (`templates/core/dashboard.html`): added a `.hero-grid` of two
+  large call-to-action cards ("Create Sales Bill" / "Record Purchase") above
+  the stock-alert KPI strip, so they are the first thing shown on the
+  dashboard. The existing per-area quick-action lists (Setup/Stock/Purchasing/
+  Sales/Finance) were left unchanged below.
+- Added `.hero-grid`/`.hero-card`, `.nav-item--primary` and `.combo*`/
+  `.native-select-hidden` CSS component classes to `base.html` for reuse.
+- Fixed the sales bill customer picker (`templates/nmed/billing/form.html`):
+  it previously showed **two** redundant controls (a separate search text box
+  plus the native `<select>` dropdown, kept in sync via `option.hidden`,
+  which did not reliably refresh the visible native dropdown while typing).
+  Replaced it with a **single searchable combobox**: the native
+  `CustomerChoiceField` select is still rendered (for required-field
+  validation and form submission) but visually hidden via
+  `.native-select-hidden`; a new `initSearchSelect()` JS helper drives one
+  text input + an absolutely-positioned `.combo__menu` list that shows the
+  **full customer list when tapped/focused** and narrows it as the user
+  types, supports arrow-key/Enter selection and click-outside-to-close, and
+  fires a `change` event on the hidden select when an option is chosen so the
+  existing live-estimate preview (`schedulePreview()`) still updates. Verified
+  interactively in a real browser session (open full list on tap, filter by
+  substring, select, re-open shows the full list again rather than just the
+  previously selected item).
+- The equivalent purchase-entry supplier field (`templates/nmed/purchasing/form.html`)
+  still uses a plain native `<select>` with no search at all — not in scope
+  for this change, but a candidate for the same `initSearchSelect()` pattern
+  if/when supplier search is requested.
+
+## Suggested next steps
+
+1. Complete onboarding, pagination, stronger regulatory validation and
+   server-side typeahead for large catalogs.
+2. Implement safe document cancellation/reversal and supplier returns from
+   separately quarantined stock.
+3. Implement deployment and field-order/mobile workflows.
+4. Verify business rules with the agency and a tax professional before live use.
+
+## Explicitly deferred by user
+
+- Official GST filing formats and backups/S3 are skipped for now. Existing CSV
+  working summaries remain available but are not official filing files.

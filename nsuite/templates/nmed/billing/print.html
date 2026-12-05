@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ invoice.bill_number }}</title>
+  <style>
+    @page { size: A5 landscape; margin: 6mm; }
+    body { font-family: sans-serif; font-size: 8pt; color: #17213a; }
+    h1, h2, p { margin: 1mm 0; }
+    h1 { font-size: 16pt; } h2 { font-size: 10pt; }
+    .center { text-align: center; }
+    .box { border: .4mm solid #39466a; }
+    .heading { padding: 2mm; }
+    .compliance, .meta { border-top: .3mm solid #39466a; padding: 1.5mm; }
+    .meta { display: table; width: 100%; box-sizing: border-box; }
+    .meta > div { display: table-cell; width: 50%; vertical-align: top; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: .2mm solid #596580; padding: .8mm; text-align: left; vertical-align: top; }
+    th { font-size: 7pt; }
+    thead { display: table-header-group; } tr { page-break-inside: avoid; }
+    .totals { display: table; width: 100%; margin-top: 2mm; }
+    .totals > div { display: table-cell; vertical-align: top; width: 50%; }
+    .sign { text-align: right; margin-top: 5mm; }
+    .screen { margin-bottom: 3mm; }
+    @media print { .screen { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="screen"><button onclick="window.print()">Print / save as PDF</button></div>
+  <div class="box">
+    {% if not invoice.agency_snapshot or not invoice.customer_snapshot %}<p>Historical organization or customer details are unavailable for this document.</p>{% endif %}
+    <div class="heading center">
+      <h2>{{ invoice.get_invoice_type_display|upper }}</h2>
+      <h1>{{ invoice.agency_snapshot.name }}</h1>
+      <p>{{ invoice.agency_snapshot.address }} | Tel: {{ invoice.agency_snapshot.phone }}</p>
+    </div>
+    <div class="compliance">
+      DL 20B: {{ invoice.agency_snapshot.dl_no_20b }} &nbsp; DL 21B: {{ invoice.agency_snapshot.dl_no_21b }}
+      &nbsp; GSTIN: {{ invoice.agency_snapshot.gstin }}
+    </div>
+    <div class="meta">
+      <div>
+        <strong>To: {{ invoice.customer_snapshot.name }}</strong><br>
+        {{ invoice.customer_snapshot.address }} {{ invoice.customer_snapshot.city }} {{ invoice.customer_snapshot.pincode }}<br>
+        DL 20B: {{ invoice.customer_snapshot.dl_no_20b }} &nbsp; DL 21B: {{ invoice.customer_snapshot.dl_no_21b }}<br>
+        Medical reg: {{ invoice.customer_snapshot.medical_reg_no }} &nbsp; GSTIN: {{ invoice.customer_snapshot.gstin }}
+      </div>
+      <div>
+        Bill No: {{ invoice.bill_number }}<br>
+        Date: {{ invoice.bill_date|date:"d/m/Y" }}<br>
+        Mode: {{ invoice.get_payment_mode_display }}
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>MFR</th><th>HSN</th><th>Product Name</th><th>PACK</th><th>BATCH</th><th>EXP</th><th>M.R.P.</th><th>QTY</th><th>Dis Qty</th><th>Unit</th><th>Rate</th><th>Dis%</th><th>AMOUNT</th></tr></thead>
+      <tbody>{% for item in invoice.items.all %}
+        <tr><td>{{ item.mfr_code }}</td><td>{{ item.hsn_code }}</td><td>{{ item.product_name }}</td><td>{{ item.pack_display }}</td><td>{{ item.batch_number }}</td><td>{{ item.expiry_date|date:"m/y" }}</td><td>{{ item.mrp }}</td><td>{{ item.qty }}</td><td>{{ item.free_qty }}</td><td>{{ item.billing_unit_label }}</td><td>{{ item.rate }}</td><td>{{ item.discount_pct }}</td><td>{{ item.line_total }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    <div class="totals">
+      <div>
+        <p>No. of Items: {{ invoice.total_items }} &nbsp; No. of Units: {{ invoice.total_units }}</p>
+        <p>Customer Aadhaar: {{ invoice.customer_snapshot.aadhaar_no }} &nbsp; Ph: {{ invoice.customer_snapshot.phone }}</p>
+        <p>PAN: {{ invoice.customer_snapshot.pan_no }}</p>
+        <p>Message: {{ invoice.message }}</p>
+        <p>In Words: {{ amount_words }}</p>
+      </div>
+      <div>
+        <p>Gross Amount: {{ invoice.gross_amount }}</p>
+        <p>Total Discount: {{ invoice.total_discount }}</p>
+        <p>Freight / Adjustment: {{ invoice.freight_amount }} / {{ invoice.adjustment_amount }}</p>
+        <p>Round-off: {{ invoice.round_off }}</p>
+        <p><strong>NET AMOUNT: {{ invoice.net_amount }}</strong></p>
+      </div>
+    </div>
+    {% if invoice.invoice_type == "TAX_INVOICE" %}
+    <table>
+      <thead><tr><th>GST %</th><th>Taxable value</th><th>CGST</th><th>SGST</th><th>IGST</th></tr></thead>
+      <tbody>{% for tax in tax_summary %}<tr><td>{{ tax.gst_rate }}</td><td>{{ tax.taxable }}</td><td>{{ tax.cgst }}</td><td>{{ tax.sgst }}</td><td>{{ tax.igst }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+    <div class="sign">For {{ invoice.agency_snapshot.name }}<br><br>Authorised Signatory</div>
+  </div>
+</body>
+</html>

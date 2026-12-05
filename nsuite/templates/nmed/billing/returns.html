@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block title %}Credit Notes | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Credit Notes</h1>
+  <table><thead><tr><th>Credit note</th><th>Date</th><th>Original invoice</th><th>Customer</th><th>Net credit</th></tr></thead><tbody>
+  {% for note in returns %}<tr><td><a href="{% url 'sales_return_detail' note.pk %}">{{ note.credit_note_number }}</a></td><td>{{ note.credit_note_date }}</td><td>{{ note.original_invoice.bill_number }}</td><td>{{ note.original_invoice.customer_snapshot.name }}</td><td>{{ note.net_amount }}</td></tr>
+  {% empty %}<tr><td colspan="5">No sales returns.</td></tr>{% endfor %}
+  </tbody></table>
+  <p><a href="{% url 'sales_list' %}">Sales invoices</a> | <a href="{% url 'dashboard' %}">Dashboard</a></p>
+</section>
+{% endblock %}

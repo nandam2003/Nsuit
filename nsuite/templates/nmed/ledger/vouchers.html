@@ -1,0 +1,45 @@
+{% extends "core/base.html" %}
+{% block title %}Payments &amp; Receipts | NMed{% endblock %}
+{% block nav_voucher %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Payments &amp; Receipts</div>
+    <div class="page-header__sub">Customer receipts, supplier payments and refund vouchers</div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{% url 'voucher_create' %}" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      New Voucher
+    </a>
+    <a href="{% url 'outstanding' %}" class="btn btn-outline">Ageing Report</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Number</th><th>Date</th><th>Type</th>
+          <th>Customer / Supplier</th><th>Mode</th><th class="col-num">Amount (₹)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for voucher in vouchers %}
+        <tr>
+          <td class="td-mono">{{ voucher.voucher_number }}</td>
+          <td>{{ voucher.voucher_date }}</td>
+          <td><span class="badge badge-blue">{{ voucher.get_voucher_type_display }}</span></td>
+          <td>{{ voucher.party.name }}</td>
+          <td class="text-sm">{{ voucher.get_payment_mode_display }}</td>
+          <td class="td-num" style="font-weight:600">{{ voucher.amount }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-s);padding:2.5rem">No vouchers yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

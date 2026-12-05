@@ -1,0 +1,395 @@
+{% extends "core/base.html" %}
+{% block title %}Create Sales Bill | NMed{% endblock %}
+{% block nav_sales %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Create Sales Bill</div>
+    <div class="page-header__sub">
+      Saving finalises the invoice, deducts stock and posts the customer ledger.
+      Batches are ordered by earliest expiry (FEFO).
+    </div>
+  </div>
+  <div class="page-header__actions">
+    <span class="text-sm text-muted">
+      <kbd class="kbd">F2</kbd> Product search &nbsp;
+      <kbd class="kbd">Enter</kbd> Next field &nbsp;
+      <kbd class="kbd">Alt+S</kbd> Finalise
+    </span>
+    <a href="{% url 'sales_list' %}" class="btn btn-ghost">Cancel</a>
+  </div>
+</div>
+
+<form method="post" id="sales-form">
+  {% csrf_token %}
+
+  <!-- Header fields -->
+  <div class="card" style="margin-bottom:1rem">
+    <div class="card__header"><div class="card__title">Invoice Header</div></div>
+    {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert" style="margin-bottom:1rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+      <div>{% for e in form.non_field_errors %}{{ e }}{% endfor %}</div>
+    </div>
+    {% endif %}
+    <div class="form-row">
+      {% for field in form %}
+        {% if field.name == "customer" %}
+        <div class="form-group" style="grid-column:span 2">
+          <label for="customer-search">Customer</label>
+          <div class="combo" id="customer-combo">
+            <input
+              id="customer-search" class="form-control combo__input" type="text" autocomplete="off"
+              placeholder="Tap to browse, or type to search customers…"
+              role="combobox" aria-expanded="false" aria-controls="customer-menu" aria-autocomplete="list">
+            <div id="customer-menu" class="combo__menu" role="listbox" hidden></div>
+          </div>
+          <div class="native-select-hidden">{{ field }}</div>
+          {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
+        </div>
+        {% elif not field.is_hidden %}
+        <div class="form-group">
+          {{ field.label_tag }} {{ field }}
+          {% if field.help_text %}<div class="form-hint">{{ field.help_text }}</div>{% endif %}
+          {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
+        </div>
+        {% else %}
+        {{ field }}
+        {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Line items -->
+  <div class="card" style="margin-bottom:1rem">
+    <div class="card__header">
+      <div class="card__title">Line Items</div>
+      <button type="button" id="add-line" class="btn btn-outline btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add Item
+      </button>
+    </div>
+
+    {{ formset.management_form }}
+    {% if formset.non_form_errors %}
+    <div class="alert alert-danger" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/></svg>
+      <div>{% for e in formset.non_form_errors %}{{ e }}{% endfor %}</div>
+    </div>
+    {% endif %}
+
+    <div id="sales-lines">
+      {% for line in formset %}
+      <div class="item-fieldset">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
+          <div class="item-fieldset__legend">Item {{ forloop.counter }}</div>
+          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
+        </div>
+        <label for="batch-search-{{ forloop.counter0 }}">Search product or batch</label>
+        <input id="batch-search-{{ forloop.counter0 }}" class="batch-search" type="search" autocomplete="off" placeholder="Type product or batch…">
+        <div class="form-row" style="margin-top:.6rem">
+          {{ line.as_p }}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <template id="empty-line">
+      <div class="item-fieldset">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
+          <div class="item-fieldset__legend">Item</div>
+          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
+        </div>
+        <label for="batch-search-__prefix__">Search product or batch</label>
+        <input id="batch-search-__prefix__" class="batch-search" type="search" autocomplete="off" placeholder="Type product or batch…">
+        <div class="form-row" style="margin-top:.6rem">
+          {{ formset.empty_form.as_p }}
+        </div>
+      </div>
+    </template>
+
+    <div class="text-sm text-muted mt-1">At least one item is required.</div>
+  </div>
+
+  <!-- Live estimate -->
+  <div class="card" style="margin-bottom:1rem">
+    <div class="card__header"><div class="card__title">Live Estimate</div><div class="text-xs text-muted">Updates as you type. Final invoice rechecks stock.</div></div>
+    <div id="sales-preview" aria-live="polite">
+      <div class="text-sm text-muted">Complete required fields to preview totals.</div>
+    </div>
+  </div>
+
+  <!-- Submit -->
+  <div style="display:flex;gap:.75rem;align-items:center">
+    <button type="submit" class="btn btn-primary" style="padding:.65rem 1.5rem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
+      Finalise Invoice
+    </button>
+    <a href="{% url 'sales_list' %}" class="btn btn-ghost">Cancel</a>
+    <span class="text-xs text-muted" style="margin-left:auto"><kbd class="kbd">Alt+S</kbd> to finalise</span>
+  </div>
+</form>
+
+<style>
+  .item-fieldset__legend { font-size:.78rem; font-weight:700; color:var(--text-s); text-transform:uppercase; letter-spacing:.05em; }
+  /* Override Django's as_p styling inside item rows */
+  #sales-lines p, #purchase-lines p { margin:.35rem 0; }
+  #sales-lines label, #purchase-lines label { margin-top:.5rem; font-size:.82rem; }
+</style>
+
+<script>
+  const salesForm = document.getElementById("sales-form");
+  const salesLines = document.getElementById("sales-lines");
+  const addLine = document.getElementById("add-line");
+  const totalForms = document.getElementById("id_lines-TOTAL_FORMS");
+  const preview = document.getElementById("sales-preview");
+  let previewTimer;
+  let previewGeneration = 0;
+
+  function schedulePreview() {
+    const generation = ++previewGeneration;
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async function () {
+      try {
+        const response = await fetch("{% url 'sales_preview' %}", {method: "POST", body: new FormData(salesForm)});
+        const data = await response.json();
+        if (generation !== previewGeneration) return;
+        if (!response.ok) {
+          preview.innerHTML = `<div class="text-sm text-muted">${data.detail || "Preview unavailable."}</div>`;
+          return;
+        }
+        const warn = data.credit_limit_exceeded
+          ? `<div class="preview-panel__warn">⚠ Projected balance exceeds credit limit (${data.credit_limit})</div>` : "";
+        preview.innerHTML = `
+          <div class="preview-panel__grid">
+            <div class="preview-panel__item"><div class="preview-panel__k">Gross</div><div class="preview-panel__v">₹${data.gross}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">Discount</div><div class="preview-panel__v">₹${data.discount}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">Taxable</div><div class="preview-panel__v">₹${data.taxable}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">CGST</div><div class="preview-panel__v">₹${data.cgst}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">SGST</div><div class="preview-panel__v">₹${data.sgst}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">IGST</div><div class="preview-panel__v">₹${data.igst}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">Round-off</div><div class="preview-panel__v">₹${data.round_off}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k" style="color:#1a3a5c">Net</div><div class="preview-panel__v" style="font-size:1.1rem;color:#1a3a5c">₹${data.net}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k">Customer balance</div><div class="preview-panel__v" style="font-size:.9rem">₹${data.projected_balance}</div></div>
+          </div>
+          ${warn}`;
+      } catch (error) {
+        if (generation === previewGeneration) {
+          preview.innerHTML = `<div class="text-sm text-muted">Preview unavailable — check connection and retry.</div>`;
+        }
+      }
+    }, 350);
+  }
+
+  function filterOptions(select, search) {
+    const term = search.trim().toLocaleLowerCase();
+    for (const option of select.options) {
+      option.hidden = Boolean(option.value) && !option.text.toLocaleLowerCase().includes(term);
+    }
+    if (select.selectedOptions.length && select.selectedOptions[0].hidden) {
+      select.value = "";
+      if (select.name.endsWith("-batch")) setDefaultRate(select.closest(".item-fieldset"));
+    }
+  }
+
+  // Single searchable combobox: tap to browse the full list, type to filter.
+  // Keeps the underlying native <select> (hidden) as the real form value.
+  function initSearchSelect(input, select, menu) {
+    const options = Array.from(select.options).filter((o) => o.value !== "");
+    let activeIndex = -1;
+
+    function matches(option, term) {
+      return option.text.toLocaleLowerCase().includes(term);
+    }
+
+    function filteredList() {
+      const term = input.value.trim().toLocaleLowerCase();
+      return term ? options.filter((o) => matches(o, term)) : options;
+    }
+
+    function render(list) {
+      activeIndex = -1;
+      if (!list.length) {
+        menu.innerHTML = '<div class="combo__empty">No matching customers.</div>';
+        return;
+      }
+      menu.innerHTML = "";
+      list.forEach(function (option) {
+        const item = document.createElement("div");
+        item.className = "combo__option" + (option.value === select.value ? " combo__option--selected" : "");
+        item.setAttribute("role", "option");
+        item.dataset.value = option.value;
+        item.textContent = option.text;
+        item.addEventListener("mousedown", function (e) {
+          e.preventDefault();
+          choose(option);
+        });
+        menu.appendChild(item);
+      });
+    }
+
+    function openMenu(list) {
+      render(list === undefined ? options : list);
+      menu.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+
+    function closeMenu() {
+      menu.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      activeIndex = -1;
+    }
+
+    function choose(option) {
+      select.value = option.value;
+      input.value = option.text;
+      closeMenu();
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    function highlight() {
+      const items = Array.from(menu.querySelectorAll(".combo__option"));
+      items.forEach((el, idx) => el.classList.toggle("combo__option--active", idx === activeIndex));
+      if (items[activeIndex]) items[activeIndex].scrollIntoView({ block: "nearest" });
+    }
+
+    // Tap/focus always browses the full list; typing narrows it.
+    input.addEventListener("focus", function () {
+      openMenu(options);
+      input.select();
+    });
+    input.addEventListener("click", function () {
+      openMenu(options);
+    });
+    input.addEventListener("input", function () {
+      if (select.value) select.value = "";
+      openMenu(filteredList());
+    });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (menu.hidden) { openMenu(filteredList()); return; }
+        const count = menu.querySelectorAll(".combo__option").length;
+        activeIndex = Math.min(activeIndex + 1, count - 1);
+        highlight();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        activeIndex = Math.max(activeIndex - 1, 0);
+        highlight();
+      } else if (e.key === "Enter") {
+        if (!menu.hidden && activeIndex >= 0) {
+          e.preventDefault();
+          const active = menu.querySelectorAll(".combo__option")[activeIndex];
+          const option = options.find((o) => o.value === active.dataset.value);
+          if (option) choose(option);
+        }
+      } else if (e.key === "Escape") {
+        closeMenu();
+      }
+    });
+    document.addEventListener("click", function (e) {
+      if (!input.closest(".combo").contains(e.target)) closeMenu();
+    });
+
+    const preselected = options.find((o) => o.value === select.value);
+    if (preselected) input.value = preselected.text;
+  }
+
+  function setDefaultRate(fieldset) {
+    const batch = fieldset.querySelector("select[name$='-batch']");
+    const unit = fieldset.querySelector("select[name$='-unit']");
+    const rate = fieldset.querySelector("input[name$='-rate']");
+    const option = batch.selectedOptions[0];
+    if (!option || !option.value || !unit.value) { rate.value = ""; return; }
+    const base = option.dataset.baseRate, strip = option.dataset.unitsPerStrip, box = option.dataset.stripsPerBox;
+    if (!/^\d+(\.\d{1,4})?$/.test(base || "") || !/^[1-9]\d*$/.test(strip || "") || !/^[1-9]\d*$/.test(box || "")) {
+      rate.value = ""; preview.innerHTML = `<div class="text-sm text-muted">Default rate unavailable; enter rate manually.</div>`; return;
+    }
+    const pieces = base.split(".");
+    const scaled = BigInt(pieces[0]) * 10000n + BigInt((pieces[1] || "").padEnd(4, "0"));
+    const mult = unit.value === "BOX" ? BigInt(strip) * BigInt(box) : unit.value === "STRIP" ? BigInt(strip) : 1n;
+    const v = scaled * mult;
+    rate.value = `${v / 10000n}.${String(v % 10000n).padStart(4, "0")}`;
+  }
+
+  function updateUnitLabels(fieldset) {
+    const batch = fieldset.querySelector("select[name$='-batch']");
+    const unit = fieldset.querySelector("select[name$='-unit']");
+    if (!batch || !unit) return;
+    const sel = batch.selectedOptions[0];
+    const labels = { BOX: sel ? sel.dataset.outerUnit : "", STRIP: sel ? sel.dataset.middleUnit : "", UNIT: sel ? sel.dataset.baseUnit : "" };
+    for (const opt of unit.options) { if (labels[opt.value]) opt.textContent = labels[opt.value]; }
+  }
+
+  salesForm.addEventListener("input", function (e) {
+    if (e.target.classList.contains("batch-search")) filterOptions(e.target.closest(".item-fieldset").querySelector("select[name$='-batch']"), e.target.value);
+    schedulePreview();
+  });
+  salesForm.addEventListener("change", function (e) {
+    if (e.target.name.endsWith("-batch") || e.target.name.endsWith("-unit")) setDefaultRate(e.target.closest(".item-fieldset"));
+    if (e.target.name.endsWith("-batch")) updateUnitLabels(e.target.closest(".item-fieldset"));
+    schedulePreview();
+  });
+
+  function updateLines() {
+    const rows = Array.from(salesLines.querySelectorAll(".item-fieldset"));
+    rows.forEach(function (row, index) {
+      const legend = row.querySelector(".item-fieldset__legend");
+      if (legend) legend.textContent = `Item ${index + 1}`;
+      const removeBtn = row.querySelector(".remove-line");
+      if (removeBtn) removeBtn.disabled = rows.length === 1;
+      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby]").forEach(function (el) {
+        for (const attr of ["name","id","for","aria-describedby","aria-labelledby"]) {
+          if (el.hasAttribute(attr)) {
+            el.setAttribute(attr, el.getAttribute(attr)
+              .replace(/lines-\d+-/g, `lines-${index}-`)
+              .replace(/batch-search-\d+/g, `batch-search-${index}`));
+          }
+        }
+      });
+    });
+    totalForms.value = rows.length;
+    addLine.disabled = rows.length >= 100;
+  }
+
+  function appendLine() {
+    const count = Number(totalForms.value);
+    const html = document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count));
+    salesLines.insertAdjacentHTML("beforeend", html);
+    updateLines();
+    updateUnitLabels(salesLines.lastElementChild);
+    schedulePreview();
+    salesLines.lastElementChild.querySelector(".batch-search")?.focus();
+  }
+
+  addLine.addEventListener("click", appendLine);
+  salesLines.addEventListener("click", function (e) {
+    const btn = e.target.closest(".remove-line");
+    if (!btn || btn.disabled) return;
+    btn.closest(".item-fieldset").remove();
+    updateLines();
+    schedulePreview();
+  });
+
+  if (salesLines.querySelectorAll(".item-fieldset").length === 0) appendLine();
+  else updateLines();
+  salesLines.querySelectorAll(".item-fieldset").forEach(updateUnitLabels);
+
+  initSearchSelect(document.getElementById("customer-search"), document.getElementById("id_customer"), document.getElementById("customer-menu"));
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "F2") {
+      e.preventDefault();
+      document.getElementById("batch-search-0")?.focus();
+    } else if (e.altKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      salesForm.requestSubmit();
+    } else if (e.key === "Enter" && e.target instanceof HTMLInputElement && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const fields = Array.from(salesForm.querySelectorAll("input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])"))
+        .filter((el) => !el.closest(".native-select-hidden"));
+      const idx = fields.indexOf(e.target);
+      if (idx >= 0 && idx < fields.length - 1) { e.preventDefault(); fields[idx + 1].focus(); }
+    }
+  });
+</script>
+{% endblock %}

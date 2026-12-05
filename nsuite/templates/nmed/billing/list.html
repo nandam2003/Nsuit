@@ -1,0 +1,56 @@
+{% extends "core/base.html" %}
+{% block title %}Sales Bills | NMed{% endblock %}
+{% block nav_sales %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Sales Bills</div>
+    <div class="page-header__sub">All finalised sales bills for this organization</div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.can_post_invoices or user.is_superuser %}
+    <a href="{% url 'sales_create' %}" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Create Sales Bill
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Number</th>
+          <th>Date</th>
+          <th>Customer</th>
+          <th class="col-num">Net (₹)</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for invoice in invoices %}
+        <tr>
+          <td class="td-mono">
+            <a href="{% url 'sales_detail' invoice.pk %}">{{ invoice.bill_number }}</a>
+          </td>
+          <td>{{ invoice.bill_date }}</td>
+          <td>{{ invoice.customer_snapshot.name }}</td>
+          <td class="td-num">{{ invoice.net_amount }}</td>
+          <td>
+            {% if invoice.status == 'F' %}
+            <span class="badge badge-green">{{ invoice.get_status_display }}</span>
+            {% else %}
+            <span class="badge badge-gray">{{ invoice.get_status_display }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" style="text-align:center;color:var(--text-s);padding:2.5rem">No sales invoices yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

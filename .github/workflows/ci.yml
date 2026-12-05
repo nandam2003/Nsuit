@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: nsuite_ci
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nsuite_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.ci
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: nsuite_ci
+      DB_USER: postgres
+      DB_PASSWORD: ""
+      NSUITE_TEST_PDF: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install native PDF libraries
+        run: sudo apt-get update && sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements/local.txt
+      - name: Generate ephemeral test key
+        run: python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))" >> "$GITHUB_ENV"
+      - name: Lint
+        run: python -m ruff check nsuite
+      - name: Test against PostgreSQL
+        working-directory: nsuite
+        run: python -m pytest -o addopts="" nsuite_core nmed

@@ -1,0 +1,94 @@
+{% extends "core/base.html" %}
+{% block title %}Sales Bill {{ invoice.bill_number }} | NMed{% endblock %}
+{% block nav_sales %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">{{ invoice.get_invoice_type_display }} {{ invoice.bill_number }}</div>
+    <div class="page-header__sub">{{ invoice.bill_date }} &mdash; {{ invoice.customer_snapshot.name }}</div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{% url 'sales_print' invoice.pk %}" class="btn btn-outline" target="_blank">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+      Print
+    </a>
+    <a href="{% url 'sales_pdf' invoice.pk %}" class="btn btn-outline" target="_blank">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      PDF
+    </a>
+    {% if user.can_post_invoices or user.is_superuser %}
+    <a href="{% url 'sales_return_create' invoice.pk %}" class="btn btn-ghost">Create Return</a>
+    {% endif %}
+    <a href="{% url 'sales_list' %}" class="btn btn-ghost">← All Invoices</a>
+  </div>
+</div>
+
+<!-- Meta info -->
+<div class="card" style="margin-bottom:1rem">
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.6rem 1.5rem">
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Customer</div><div style="font-weight:600;margin-top:.2rem">{{ invoice.customer_snapshot.name }}</div></div>
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Date</div><div style="margin-top:.2rem">{{ invoice.bill_date }}</div></div>
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Payment mode</div><div style="margin-top:.2rem">{{ invoice.get_payment_mode_display }}</div></div>
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Type</div><div style="margin-top:.2rem">{{ invoice.get_invoice_type_display }}</div></div>
+  </div>
+</div>
+
+<!-- Line items -->
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__header"><div class="card__title">Line Items</div></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>MFR</th><th>HSN</th><th>Product</th><th>Pack</th><th>Batch</th>
+          <th>Expiry</th><th class="col-num">MRP</th><th class="col-num">Qty</th>
+          <th class="col-num">Free</th><th>Unit</th><th class="col-num">Rate</th>
+          <th class="col-num">Dis%</th><th class="col-num">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in invoice.items.all %}
+        <tr>
+          <td class="text-sm text-muted">{{ item.mfr_code }}</td>
+          <td class="td-mono">{{ item.hsn_code }}</td>
+          <td style="font-weight:500">{{ item.product_name }}</td>
+          <td class="text-sm">{{ item.pack_display }}</td>
+          <td class="td-mono">{{ item.batch_number }}</td>
+          <td class="text-sm">{{ item.expiry_date|date:"m/y" }}</td>
+          <td class="td-num">{{ item.mrp }}</td>
+          <td class="td-num">{{ item.qty }}</td>
+          <td class="td-num">{{ item.free_qty }}</td>
+          <td class="text-sm">{{ item.billing_unit_label }}</td>
+          <td class="td-num">{{ item.rate }}</td>
+          <td class="td-num">{{ item.discount_pct }}</td>
+          <td class="td-num" style="font-weight:600">{{ item.line_total }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="text-sm text-muted mt-1">Items: {{ invoice.total_items }} &bull; Units: {{ invoice.total_units }}</div>
+</div>
+
+<!-- Totals -->
+<div class="card" style="max-width:420px">
+  <div class="card__title" style="margin-bottom:1rem">Invoice Summary</div>
+  <table style="font-size:.9rem">
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Gross</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.gross_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Discount</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.total_discount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Taxable</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.taxable_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">CGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.cgst_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">SGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.sgst_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">IGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.igst_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Freight</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.freight_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Adjustment</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.adjustment_amount }}</td></tr>
+    <tr><td style="padding:.35rem 0;color:var(--text-s)">Round-off</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.round_off }}</td></tr>
+    <tr style="border-top:2px solid var(--border)">
+      <td style="padding:.6rem 0;font-weight:800;font-size:1.05rem">Net</td>
+      <td class="td-num" style="font-family:var(--font-mono);font-weight:800;font-size:1.05rem">₹{{ invoice.net_amount }}</td>
+    </tr>
+  </table>
+  {% if amount_words %}<div class="text-sm text-muted mt-1 text-mono">{{ amount_words }}</div>{% endif %}
+  {% if invoice.message %}<div class="text-sm mt-1" style="color:var(--text-s)">{{ invoice.message }}</div>{% endif %}
+</div>
+{% endblock %}

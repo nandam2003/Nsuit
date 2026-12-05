@@ -1,0 +1,18 @@
+{% extends "core/base.html" %}
+{% block title %}Expiry Return without Purchase Reference | NMed{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Expiry return without purchase reference</h1>
+  <p>{{ batch.product.name }} | {{ batch.batch_number }} | Expiry {{ batch.expiry_date|date:"m/y" }} | Stock {{ batch.current_qty }} base units</p>
+  <p>Confirm the supplier, credit rate and GST with the supplier. This return is not linked to an original purchase and must be reviewed by your accountant.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}
+      {% if field.is_hidden %}{{ field }}{% else %}<div>{{ field.label_tag }} {{ field }} {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}</div>{% endif %}
+      {% for error in field.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
+    {% endfor %}
+    <p><button type="submit">Finalise debit note</button> <a href="{% url 'expiry_return_choices' batch.pk %}">Cancel</a></p>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,164 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from decimal import Decimal
+from threading import Barrier
+from uuid import uuid4
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import close_old_connections, connections
+from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.urls import reverse
+from django.utils import timezone
+from nsuite_core.context import clear_tenant_context, set_current_tenant
+
+from nmed.catalog.models import Manufacturer, Product
+from nmed.tenants.models import Tenant
+
+from .models import Batch, StockMovement
+from .services import receive_opening_stock
+
+
+def make_product(tenant):
+    manufacturer = Manufacturer.unscoped_objects.create(
+        tenant=tenant, name="Manufacturer", short_code="MFR"
+    )
+    return Product.unscoped_objects.create(
+        tenant=tenant, manufacturer=manufacturer, name="Medicine", gst_rate="12"
+    )
+
+
+class OpeningStockTests(TestCase):
+    def setUp(self):
+        self.tenant = Tenant.objects.create(
+            name="One", address="Address", phone="1", critical_expiry_days=5, short_expiry_days=20
+        )
+        self.other = Tenant.objects.create(name="Two", address="Address", phone="2")
+        self.product = make_product(self.tenant)
+        self.other_product = make_product(self.other)
+        self.admin = get_user_model().objects.create_user(
+            username="admin", role="ADMIN", tenant=self.tenant
+        )
+        self.reader = get_user_model().objects.create_user(
+            username="reader", role="READONLY", tenant=self.tenant
+        )
+        self.data = {
+            "submission_key": str(uuid4()),
+            "product": str(self.product.pk), "batch_number": "ABC", "expiry": "08/30",
+            "mrp": "100", "purchase_rate": "2.50", "sale_rate": "3.50", "quantity": "10",
+        }
+
+    def tearDown(self):
+        clear_tenant_context()
+
+    def test_opening_stock_creates_and_accumulates_with_movements(self):
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.post(reverse("opening_stock"), self.data), reverse("batch_list"))
+        self.assertContains(self.client.post(reverse("opening_stock"), self.data), "already submitted")
+        self.assertRedirects(
+            self.client.post(reverse("opening_stock"), {**self.data, "submission_key": str(uuid4())}),
+            reverse("batch_list"),
+        )
+        batch = Batch.unscoped_objects.get(tenant=self.tenant)
+        self.assertEqual((batch.current_qty, batch.expiry_date), (20, date(2030, 8, 31)))
+        self.assertEqual(list(StockMovement.unscoped_objects.values_list("qty_change", flat=True)), [10, 10])
+        self.assertContains(self.client.get(reverse("batch_list")), "ABC")
+
+    def test_reject_conflicting_batch_and_cross_tenant_product(self):
+        self.client.force_login(self.admin)
+        self.client.post(reverse("opening_stock"), self.data)
+        response = self.client.post(
+            reverse("opening_stock"), {**self.data, "submission_key": str(uuid4()), "expiry": "09/30"}
+        )
+        self.assertContains(response, "different expiry or rate")
+        response = self.client.post(
+            reverse("opening_stock"), {**self.data, "product": str(self.other_product.pk)}
+        )
+        self.assertTrue(response.context["form"].errors)
+        self.assertEqual(Batch.unscoped_objects.get().current_qty, 10)
+        self.assertEqual(StockMovement.unscoped_objects.count(), 1)
+
+    def test_invalid_input_and_role_denied(self):
+        self.client.force_login(self.admin)
+        for changes in ({"quantity": "0"}, {"expiry": "13/30"}, {"expiry": "8/30"}, {"expiry": "08/0000"}):
+            response = self.client.post(reverse("opening_stock"), {**self.data, **changes})
+            self.assertTrue(response.context["form"].errors)
+        self.client.force_login(self.reader)
+        self.assertEqual(self.client.post(reverse("opening_stock"), self.data).status_code, 403)
+        self.assertFalse(Batch.unscoped_objects.exists())
+
+    def test_service_rejects_cross_tenant_product(self):
+        set_current_tenant(str(self.tenant.pk))
+        with self.assertRaises(ValidationError):
+            receive_opening_stock(
+                submission_key=uuid4(),
+                product_id=self.other_product.pk, batch_number="ABC", expiry_date=date(2030, 8, 31),
+                mrp=Decimal("100"), purchase_rate=Decimal("2.50"),
+                sale_rate=Decimal("3.50"), quantity=10,
+            )
+
+    def test_expiry_status_uses_agency_thresholds(self):
+        batch = Batch(
+            tenant=self.tenant, product=self.product,
+            expiry_date=timezone.localdate() + timedelta(days=10),
+        )
+        self.assertEqual(batch.expiry_status, "SHORT")
+        batch.expiry_date = timezone.localdate() + timedelta(days=5)
+        self.assertEqual(batch.expiry_status, "CRITICAL")
+
+    def test_dashboard_counts_and_expiry_filters_are_tenant_scoped(self):
+        today = timezone.localdate()
+        self.product.min_stock_level = 25
+        self.product.save()
+        for number, days, quantity in [("expired", -1, 10), ("critical", 5, 10), ("short", 20, 10), ("empty", -1, 0)]:
+            Batch.unscoped_objects.create(
+                tenant=self.tenant, product=self.product, batch_number=number,
+                expiry_date=today + timedelta(days=days), mrp=Decimal("10"),
+                purchase_rate=Decimal("1"), sale_rate=Decimal("2"), current_qty=quantity,
+            )
+        Batch.unscoped_objects.create(
+            tenant=self.other, product=self.other_product, batch_number="other",
+            expiry_date=today - timedelta(days=1), mrp=Decimal("10"),
+            purchase_rate=Decimal("1"), sale_rate=Decimal("2"), current_qty=20,
+        )
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(
+            [response.context[key] for key in ("expired_count", "critical_count", "short_count", "low_stock_count")],
+            [1, 1, 1, 1],
+        )
+        response = self.client.get(reverse("batch_list"), {"status": "short"})
+        self.assertContains(response, ">short<")
+        self.assertNotContains(response, ">critical<")
+        self.assertNotContains(response, ">other<")
+        self.assertEqual(self.client.get(reverse("batch_list"), {"status": "invalid"}).status_code, 400)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class OpeningStockConcurrencyTests(TransactionTestCase):
+    def test_concurrent_opening_entries_accumulate(self):
+        tenant = Tenant.objects.create(name="One", address="Address", phone="1")
+        product = make_product(tenant)
+        barrier = Barrier(2)
+
+        def receive():
+            close_old_connections()
+            set_current_tenant(str(tenant.pk))
+            try:
+                barrier.wait(timeout=10)
+                receive_opening_stock(
+                    submission_key=uuid4(),
+                    product_id=product.pk, batch_number="ABC", expiry_date=date(2030, 8, 31),
+                    mrp=Decimal("100"), purchase_rate=Decimal("2.50"),
+                    sale_rate=Decimal("3.50"), quantity=10,
+                )
+            finally:
+                clear_tenant_context()
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(receive) for _ in range(2)]
+            for future in futures:
+                future.result(timeout=30)
+        self.assertEqual(Batch.unscoped_objects.get().current_qty, 20)
+        self.assertEqual(StockMovement.unscoped_objects.count(), 2)

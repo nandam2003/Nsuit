@@ -1,0 +1,156 @@
+{% extends "core/base.html" %}
+{% block title %}Reports &amp; Exports | NMed{% endblock %}
+{% block nav_reports %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Reports &amp; Exports</div>
+    <div class="page-header__sub">Working summaries — not official GST filing formats. Reconcile with a qualified accountant.</div>
+  </div>
+</div>
+
+<div class="alert alert-warning" style="max-width:720px">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+  <span>Sales registers exclude credit notes and purchase registers exclude debit notes — export those separately.</span>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1.25rem;max-width:960px">
+
+  <!-- Profit & Loss Report -->
+  <div class="card" style="border:2px solid var(--accent)">
+    <div class="card__header">
+      <div>
+        <div class="card__title" style="color:var(--accent)">Profit &amp; Loss Report</div>
+        <div class="card__subtitle">Monthly revenue vs purchase cost vs gross profit (GST-exclusive, net of discounts &amp; returns)</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:.6rem;flex-wrap:wrap">
+      <a href="{% url 'pnl_report' %}" class="btn btn-primary btn-sm">View Report</a>
+      <a href="{% url 'pnl_csv' %}" class="btn btn-outline btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download CSV
+      </a>
+    </div>
+  </div>
+
+  <!-- Stock valuation -->
+  <div class="card">
+    <div class="card__header">
+      <div>
+        <div class="card__title">Stock Valuation</div>
+        <div class="card__subtitle">Includes expired batches and quarantined stock. MRP assumes middle pack.</div>
+      </div>
+    </div>
+    <a href="{% url 'stock_valuation' %}" class="btn btn-primary btn-sm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Download CSV
+    </a>
+  </div>
+
+  <!-- Sales register -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">Sales Register</div></div>
+    <form method="get" action="{% url 'sales_register' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="sales-month" style="margin-top:0">Month</label>
+        <input id="sales-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+  <!-- HSN summary -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">Sales Tax Summary (HSN)</div></div>
+    <form method="get" action="{% url 'sales_hsn_summary' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="hsn-month" style="margin-top:0">Month</label>
+        <input id="hsn-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+  <!-- Purchase register -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">Purchase Register</div></div>
+    <form method="get" action="{% url 'purchase_register' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="purchase-month" style="margin-top:0">Month</label>
+        <input id="purchase-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+  <!-- B2B summary -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">B2B Sales Summary</div></div>
+    <form method="get" action="{% url 'sales_gst_summary' 'b2b' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="b2b-month" style="margin-top:0">Month</label>
+        <input id="b2b-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+  <!-- B2C summary -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">B2C Sales Summary</div></div>
+    <form method="get" action="{% url 'sales_gst_summary' 'b2c' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="b2c-month" style="margin-top:0">Month</label>
+        <input id="b2c-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+  <!-- Credit notes -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">Sales Credit Notes</div></div>
+    <form method="get" action="{% url 'credit_note_register' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="credit-month" style="margin-top:0">Month</label>
+        <input id="credit-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+  <!-- Debit notes -->
+  <div class="card">
+    <div class="card__header"><div class="card__title">Purchase Debit Notes</div></div>
+    <form method="get" action="{% url 'debit_note_register' %}" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group" style="margin:0;flex:1">
+        <label for="debit-month" style="margin-top:0">Month</label>
+        <input id="debit-month" type="month" name="month" required>
+      </div>
+      <button class="btn btn-primary btn-sm">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/></svg>
+        Download
+      </button>
+    </form>
+  </div>
+
+</div>
+{% endblock %}

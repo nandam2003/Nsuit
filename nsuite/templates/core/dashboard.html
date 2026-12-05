@@ -1,0 +1,340 @@
+{% extends "core/base.html" %}
+{% block title %}Dashboard | NMed{% endblock %}
+{% block nav_dashboard %}active{% endblock %}
+{% block content %}
+
+{% if not current_tenant %}
+<div class="alert alert-danger" role="alert">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <span>No organization is assigned to this account. Contact an administrator.</span>
+</div>
+{% endif %}
+
+{% if current_tenant %}
+
+{% if user.can_post_invoices or user.is_superuser %}
+<!-- Quick-start hero: the two most common daily actions, front and center -->
+<div class="hero-grid">
+  <a href="{% url 'sales_create' %}" class="hero-card hero-card--sales">
+    <div class="hero-card__icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </div>
+    <div class="hero-card__body">
+      <div class="hero-card__title">Create Sales Bill</div>
+      <div class="hero-card__subtitle">Bill a customer in a few keystrokes — F2 to search products, Alt+S to finalize.</div>
+    </div>
+    <span class="hero-card__cta">Start billing →</span>
+  </a>
+  <a href="{% url 'purchase_create' %}" class="hero-card hero-card--purchase">
+    <div class="hero-card__icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </div>
+    <div class="hero-card__body">
+      <div class="hero-card__title">Record Purchase</div>
+      <div class="hero-card__subtitle">Enter a supplier's bill — batches, rates and stock update automatically.</div>
+    </div>
+    <span class="hero-card__cta">Start purchase entry →</span>
+  </a>
+</div>
+{% endif %}
+
+<!-- Stock alert KPI strip -->
+<div class="stat-grid">
+  <a href="{% url 'batch_list' %}?status=expired" class="stat-card" style="text-decoration:none">
+    <div class="stat-card__icon stat-card__icon-red">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">Expired batches</div>
+      <div class="stat-card__value">{{ expired_count }}</div>
+      <div class="stat-card__link">View →</div>
+    </div>
+  </a>
+  <a href="{% url 'batch_list' %}?status=critical" class="stat-card" style="text-decoration:none">
+    <div class="stat-card__icon stat-card__icon-yellow">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">Critical expiry</div>
+      <div class="stat-card__value">{{ critical_count }}</div>
+      <div class="stat-card__link">View →</div>
+    </div>
+  </a>
+  <a href="{% url 'batch_list' %}?status=short" class="stat-card" style="text-decoration:none">
+    <div class="stat-card__icon stat-card__icon-blue">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">Short expiry</div>
+      <div class="stat-card__value">{{ short_count }}</div>
+      <div class="stat-card__link">View →</div>
+    </div>
+  </a>
+  <div class="stat-card">
+    <div class="stat-card__icon stat-card__icon-green">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
+    </div>
+    <div>
+      <div class="stat-card__label">Low stock items</div>
+      <div class="stat-card__value">{{ low_stock_count }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- Quick action grid -->
+<div class="card">
+  <div class="card__header">
+    <div>
+      <div class="card__title">{{ current_tenant.name }}</div>
+      <div class="card__subtitle">Medical distribution organization workspace</div>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem">
+
+    <!-- Setup -->
+    <div>
+      <div style="font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-xs);margin-bottom:.6rem">Setup</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        <a href="{% url 'manufacturer_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12H3z"/><rect x="9" y="14" width="6" height="7" rx="1"/></svg>
+          Manufacturers
+        </a>
+        <a href="{% url 'product_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M20 7H4a2 2 0 00-2 2v10a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
+          Medicines &amp; Products
+        </a>
+        <a href="{% url 'hsn_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+          Tax Codes
+        </a>
+        <a href="{% url 'party_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+          Customers &amp; Suppliers
+        </a>
+      </div>
+    </div>
+
+    <!-- Stock -->
+    <div>
+      <div style="font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-xs);margin-bottom:.6rem">Stock</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        <a href="{% url 'batch_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
+          Stock &amp; Batches
+        </a>
+        {% if user.is_admin %}
+        <a href="{% url 'opening_stock' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Opening Stock
+        </a>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Purchasing -->
+    <div>
+      <div style="font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-xs);margin-bottom:.6rem">Purchasing</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        {% if user.can_post_invoices or user.is_superuser %}
+        <a href="{% url 'purchase_create' %}" class="btn btn-primary btn-sm" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Record Purchase
+        </a>
+        {% endif %}
+        <a href="{% url 'purchase_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+          Purchase Bills
+        </a>
+        <a href="{% url 'purchase_return_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M9 14l-4-4 4-4"/><path d="M5 10h11a4 4 0 010 8h-1"/></svg>
+          Purchase Debit Notes
+        </a>
+      </div>
+    </div>
+
+    <!-- Sales -->
+    <div>
+      <div style="font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-xs);margin-bottom:.6rem">Sales</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        {% if user.can_post_invoices or user.is_superuser %}
+        <a href="{% url 'sales_create' %}" class="btn btn-primary btn-sm" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Create Sales Bill
+        </a>
+        {% endif %}
+        <a href="{% url 'sales_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          Sales Bills
+        </a>
+        <a href="{% url 'sales_return_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>
+          Credit Notes
+        </a>
+      </div>
+    </div>
+
+    {% if user.can_manage_payments or user.is_superuser %}
+    <!-- Finance -->
+    <div>
+      <div style="font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-xs);margin-bottom:.6rem">Finance</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        <a href="{% url 'voucher_create' %}" class="btn btn-primary btn-sm" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Record Payment
+        </a>
+        <a href="{% url 'voucher_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          Payments &amp; Receipts
+        </a>
+        <a href="{% url 'outstanding' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          Receivables &amp; Payables
+        </a>
+        <a href="{% url 'report_index' %}" class="btn btn-ghost" style="justify-content:flex-start">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Reports &amp; Exports
+        </a>
+      </div>
+    </div>
+    {% endif %}
+
+  </div>
+</div>
+
+<!-- P&L mini chart -->
+{% if user.can_manage_payments or user.is_superuser %}
+<div class="card mt-3">
+  <div class="card__header">
+    <div>
+      <div class="card__title">Profit &amp; Loss — Last 6 Months</div>
+      <div class="card__subtitle">Revenue vs Cost (taxable amounts, GST-exclusive)</div>
+    </div>
+    <a href="{% url 'pnl_report' %}" class="btn btn-ghost btn-sm">Full Report →</a>
+  </div>
+
+  <div id="dash-pnl-status" class="text-sm text-muted" aria-live="polite">Loading chart…</div>
+  <div style="position:relative;height:230px;display:none" id="dash-chart-wrap">
+    <canvas id="dash-pnl-chart" aria-label="Profit and loss overview chart"></canvas>
+  </div>
+
+  <!-- Summary row injected by JS -->
+  <div id="dash-pnl-summary" style="display:none;margin-top:1rem">
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;max-width:520px">
+      <div class="stat-card" id="ds-rev" style="padding:.75rem 1rem">
+        <div><div class="stat-card__label">6-Mo Revenue</div><div class="stat-card__value" style="font-size:1rem" id="ds-rev-val">—</div></div>
+      </div>
+      <div class="stat-card" id="ds-cogs" style="padding:.75rem 1rem">
+        <div><div class="stat-card__label">6-Mo Purchase Cost</div><div class="stat-card__value" style="font-size:1rem" id="ds-cogs-val">—</div></div>
+      </div>
+      <div class="stat-card" id="ds-profit" style="padding:.75rem 1rem">
+        <div><div class="stat-card__label">6-Mo Profit</div><div class="stat-card__value" style="font-size:1rem" id="ds-profit-val">—</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<p class="text-muted mt-2" style="font-size:.78rem">
+  ⚠ Application under development — verify all calculations before use.
+</p>
+
+
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+{% if user.can_manage_payments or user.is_superuser %}
+{% if current_tenant %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha256-oVuKmLV7hVLQnFiNIoaXQFHHUzRkKrAT4gYE2jv6/8=" crossorigin="anonymous"></script>
+<script>
+(function () {
+  const statusEl = document.getElementById('dash-pnl-status');
+  const wrapEl   = document.getElementById('dash-chart-wrap');
+  const sumEl    = document.getElementById('dash-pnl-summary');
+  if (!statusEl || !wrapEl || !sumEl) return;
+
+  fetch("{% url 'pnl_json' %}?months=6")
+    .then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(function (json) {
+      const rows = json.data || [];
+      if (!rows.length) {
+        statusEl.textContent = 'No data yet — post some sales and purchases to see the chart.';
+        return;
+      }
+      statusEl.style.display = 'none';
+      wrapEl.style.display   = 'block';
+      sumEl.style.display    = 'block';
+
+      const labels  = rows.map(r => r.label);
+      const revenue = rows.map(r => r.revenue);
+      const cogs    = rows.map(r => r.cogs);
+      const profit  = rows.map(r => r.profit);
+
+      const totRev    = revenue.reduce((a, b) => a + b, 0);
+      const totCogs   = cogs.reduce((a, b) => a + b, 0);
+      const totProfit = profit.reduce((a, b) => a + b, 0);
+      const fmt = v => '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+      document.getElementById('ds-rev-val').textContent  = fmt(totRev);
+      document.getElementById('ds-cogs-val').textContent = fmt(totCogs);
+      const profEl = document.getElementById('ds-profit-val');
+      profEl.textContent = fmt(totProfit);
+      profEl.style.color = totProfit >= 0 ? 'var(--success)' : 'var(--danger)';
+
+      if (typeof Chart === 'undefined') {
+        statusEl.style.display = 'block';
+        statusEl.textContent = 'Chart library could not load (offline or blocked). Summary totals are shown below.';
+        wrapEl.style.display = 'none';
+        return;
+      }
+
+      new Chart(document.getElementById('dash-pnl-chart').getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Revenue',      data: revenue, backgroundColor: 'rgba(36,87,160,0.8)', borderRadius: 4 },
+            { label: 'Purchase Cost', data: cogs,    backgroundColor: 'rgba(180,83,9,0.7)',  borderRadius: 4 },
+            {
+              label: 'Gross Profit',
+              data: profit,
+              backgroundColor: profit.map(v => v >= 0 ? 'rgba(23,132,74,0.85)' : 'rgba(185,28,28,0.75)'),
+              borderRadius: 4
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { position: 'top', labels: { font: { size: 11 } } },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.dataset.label}: ₹${ctx.parsed.y.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
+              }
+            }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+            y: {
+              ticks: {
+                font: { size: 11 },
+                callback: v => '₹' + (Math.abs(v) >= 1000 ? (v / 1000).toFixed(0) + 'k' : v)
+              }
+            }
+          }
+        }
+      });
+    })
+    .catch(function () {
+      statusEl.textContent = 'Could not load P&L chart. Check connection or permissions.';
+    });
+})();
+</script>
+{% endif %}
+{% endif %}
+{% endblock %}

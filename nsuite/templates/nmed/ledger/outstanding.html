@@ -1,0 +1,95 @@
+{% extends "core/base.html" %}
+{% block title %}Receivables &amp; Payables | NMed{% endblock %}
+{% block nav_outstanding %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Receivables &amp; Payables</div>
+    <div class="page-header__sub">Balances and overdue accounts as of today. Positive = customer owes the organization; negative = organization owes the supplier.</div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{% url 'voucher_list' %}" class="btn btn-outline">Vouchers</a>
+  </div>
+</div>
+
+<!-- Customer and supplier balances -->
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__header"><div class="card__title">Customer &amp; Supplier Balances</div></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Customer / Supplier</th><th class="col-num">Balance (₹)</th></tr></thead>
+      <tbody>
+        {% for party, balance in party_balances %}
+        <tr>
+          <td>
+            {{ party.name }}
+            {% if not party.is_active %}<span class="badge badge-gray" style="margin-left:.4rem">Inactive</span>{% endif %}
+          </td>
+          <td class="td-num {% if balance < 0 %}text-danger{% elif balance > 0 %}text-success{% endif %}">{{ balance }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="2" style="text-align:center;color:var(--text-s);padding:2rem">No parties.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Purchase ageing -->
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__header">
+    <div>
+      <div class="card__title">Supplier Bill Ageing</div>
+      <div class="card__subtitle">Unallocated payments reduce supplier balances but not individual purchase bill balances.</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Purchase</th><th>Supplier</th><th>Date</th><th>Days</th><th>Bucket</th><th class="col-num">Outstanding (₹)</th></tr></thead>
+      <tbody>
+        {% for invoice, amount, days, bucket in purchase_ageing %}
+        <tr>
+          <td class="td-mono">{{ invoice.bill_number }}</td>
+          <td>{{ invoice.supplier_snapshot.name|default:"Historical details unavailable" }}</td>
+          <td>{{ invoice.bill_date }}</td>
+          <td class="text-mono">{{ days }}</td>
+          <td><span class="badge {% if days > 90 %}badge-red{% elif days > 60 %}badge-yellow{% else %}badge-blue{% endif %}">{{ bucket }}</span></td>
+          <td class="td-num text-warning" style="font-weight:600">{{ amount }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-s);padding:2rem">No outstanding credit purchases.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Invoice ageing -->
+<div class="card">
+  <div class="card__header">
+    <div>
+      <div class="card__title">Customer Invoice Ageing</div>
+      <div class="card__subtitle">Age measured from bill date. Sales credit notes reduce the original invoice's outstanding.</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Days</th><th>Bucket</th><th class="col-num">Outstanding (₹)</th></tr></thead>
+      <tbody>
+        {% for invoice, amount, days, bucket in ageing %}
+        <tr>
+          <td class="td-mono">{{ invoice.bill_number }}</td>
+          <td>{{ invoice.customer_snapshot.name }}</td>
+          <td>{{ invoice.bill_date }}</td>
+          <td class="text-mono">{{ days }}</td>
+          <td><span class="badge {% if days > 90 %}badge-red{% elif days > 60 %}badge-yellow{% else %}badge-blue{% endif %}">{{ bucket }}</span></td>
+          <td class="td-num text-warning" style="font-weight:600">{{ amount }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-s);padding:2rem">No outstanding credit invoices.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
