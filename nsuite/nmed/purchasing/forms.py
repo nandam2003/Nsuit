@@ -38,6 +38,14 @@ class PurchaseEntryForm(forms.Form):
 
 
 class PurchaseLineForm(OpeningStockForm):
+    mrp = forms.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("0"),
+        help_text="MRP per selected unit; it must convert exactly to two decimal places per middle pack.",
+    )
+    sale_rate = forms.DecimalField(
+        max_digits=10, decimal_places=4, min_value=Decimal("0"),
+        help_text="Tax-exclusive sale rate per selected unit; the base-unit rate is rounded to four decimal places.",
+    )
     unit = forms.ChoiceField(choices=[("", "---------"), *PurchaseItem.BillingUnit.choices], initial="")
     quantity = forms.IntegerField(min_value=1, label="Quantity")
     free_quantity = forms.IntegerField(min_value=0, initial=0, label="Free quantity")

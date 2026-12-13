@@ -4,6 +4,7 @@ from uuid import uuid4
 from django import forms
 
 from nmed.catalog.models import Product
+from nmed.catalog.units import product_unit_choices
 from nmed.catalog.widgets import ProductUnitSelect
 
 
@@ -32,3 +33,15 @@ class OpeningStockForm(forms.Form):
 
 class OpeningStockEntryForm(OpeningStockForm):
     submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+
+
+class BatchSaleRateForm(forms.Form):
+    unit = forms.ChoiceField()
+    sale_rate = forms.DecimalField(
+        max_digits=10, decimal_places=4, min_value=Decimal("0"),
+        help_text="Tax-exclusive sale rate per selected unit; stored per base unit to four decimal places.",
+    )
+
+    def __init__(self, *args, product, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["unit"].choices = product_unit_choices(product)

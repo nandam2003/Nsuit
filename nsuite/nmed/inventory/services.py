@@ -8,9 +8,27 @@ from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
 
 from nmed.catalog.models import Product
+from nmed.catalog.units import base_unit_sale_rate
 from nmed.tenants.models import Tenant
 
 from .models import Batch, QuarantinedStock, StockMovement
+
+
+@transaction.atomic
+def update_batch_sale_rate(*, batch_id, unit, sale_rate):
+    tenant_id = get_current_tenant_id()
+    if tenant_id is None:
+        raise RuntimeError("Tenant context is not set.")
+    Tenant.objects.select_for_update().get(pk=tenant_id)
+    try:
+        batch = Batch.objects.select_for_update().select_related("product").get(pk=batch_id)
+    except Batch.DoesNotExist as exc:
+        raise ValidationError("The selected batch is unavailable.") from exc
+    rate = base_unit_sale_rate(batch.product, unit, sale_rate)
+    Batch._meta.get_field("sale_rate").clean(rate, None)
+    batch.sale_rate = rate
+    batch.save(update_fields=["sale_rate", "updated_at"])
+    return batch
 
 
 @transaction.atomic

@@ -8,11 +8,12 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from nsuite_core.context import get_current_tenant_id
 from nsuite_core.snapshots import agency_snapshot, party_snapshot
-from nsuite_core.utils.dates import expiry_last_day, financial_year_for, fy_end, fy_start
+from nsuite_core.utils.dates import financial_year_for, fy_end, fy_start
 from nsuite_core.utils.money import round2, round4
 
 from nmed.billing.tax_service import calculate_purchase_line, round_invoice_total
 from nmed.catalog.models import Product
+from nmed.catalog.units import base_unit_sale_rate
 from nmed.inventory.models import Batch, StockMovement
 from nmed.ledger.models import PartyLedgerEntry
 from nmed.ledger.services import post_party_entry
@@ -106,10 +107,8 @@ def receive_purchase(
             raise ValidationError("A product has a cross-agency manufacturer or HSN.")
         if not line.batch_number or not line.batch_number.strip() or len(line.batch_number) > 50:
             raise ValidationError("Batch number is required and must be at most 50 characters.")
-        if not isinstance(line.expiry_date, date) or line.expiry_date != expiry_last_day(
-            line.expiry_date.month, line.expiry_date.year
-        ):
-            raise ValidationError("Expiry must be the last day of the printed month.")
+        if not isinstance(line.expiry_date, date):
+            raise ValidationError("A valid expiry date is required.")
         if line.unit not in PurchaseItem.BillingUnit.values:
             raise ValidationError("Invalid purchase unit.")
         if isinstance(line.free_quantity, bool) or not isinstance(line.free_quantity, int) or line.free_quantity < 0:
@@ -135,7 +134,15 @@ def receive_purchase(
         free_base = product.to_base_units(line.free_quantity, line.unit)
         if qty_base <= 0 or free_base < 0:
             raise ValidationError("Product unit conversion is invalid.")
-        prepared.append((line, product, amounts, qty_base, free_base))
+        units_per_selected = product.to_base_units(1, line.unit)
+        middle_mrp = line.mrp * product.units_per_strip / units_per_selected
+        if middle_mrp != round2(middle_mrp):
+            raise ValidationError("MRP must convert exactly to two decimal places per middle pack.")
+        middle_mrp = round2(middle_mrp)
+        base_sale_rate = base_unit_sale_rate(product, line.unit, line.sale_rate)
+        Batch._meta.get_field("mrp").clean(middle_mrp, None)
+        Batch._meta.get_field("sale_rate").clean(base_sale_rate, None)
+        prepared.append((line, product, amounts, qty_base, free_base, middle_mrp, base_sale_rate))
 
     year = financial_year_for(bill_date)
     sequence, _ = InvoiceSequence.objects.get_or_create(
@@ -150,14 +157,14 @@ def receive_purchase(
     number = f"{sequence.prefix}-{year}-{sequence.last_number:04d}"
 
     totals = {
-        "gross_amount": sum((a.gross for _, _, a, _, _ in prepared), Decimal("0")),
-        "total_discount": sum((a.discount for _, _, a, _, _ in prepared), Decimal("0")),
-        "taxable_amount": sum((a.taxable for _, _, a, _, _ in prepared), Decimal("0")),
-        "cgst_amount": sum((a.cgst for _, _, a, _, _ in prepared), Decimal("0")),
-        "sgst_amount": sum((a.sgst for _, _, a, _, _ in prepared), Decimal("0")),
-        "igst_amount": sum((a.igst for _, _, a, _, _ in prepared), Decimal("0")),
+        "gross_amount": sum((a.gross for _, _, a, *_ in prepared), Decimal("0")),
+        "total_discount": sum((a.discount for _, _, a, *_ in prepared), Decimal("0")),
+        "taxable_amount": sum((a.taxable for _, _, a, *_ in prepared), Decimal("0")),
+        "cgst_amount": sum((a.cgst for _, _, a, *_ in prepared), Decimal("0")),
+        "sgst_amount": sum((a.sgst for _, _, a, *_ in prepared), Decimal("0")),
+        "igst_amount": sum((a.igst for _, _, a, *_ in prepared), Decimal("0")),
     }
-    subtotal = sum((a.total for _, _, a, _, _ in prepared), Decimal("0")) + freight + adjustment
+    subtotal = sum((a.total for _, _, a, *_ in prepared), Decimal("0")) + freight + adjustment
     if subtotal < 0:
         raise ValidationError("Purchase total cannot be negative.")
     net, round_off = round_invoice_total(subtotal)
@@ -173,15 +180,15 @@ def receive_purchase(
     invoice.full_clean()
     invoice.save()
 
-    for line, product, amounts, qty_base, free_base in prepared:
+    for line, product, amounts, qty_base, free_base, middle_mrp, base_sale_rate in prepared:
         batch_number = line.batch_number.strip()
         batch = Batch.objects.select_for_update().filter(
-            product=product, batch_number=batch_number, mrp=line.mrp
+            product=product, batch_number=batch_number, mrp=middle_mrp
         ).first()
         if batch is None:
             batch = Batch(
                 tenant=tenant, product=product, batch_number=batch_number, expiry_date=line.expiry_date,
-                mrp=line.mrp, purchase_rate=Decimal("0"), sale_rate=line.sale_rate, current_qty=0,
+                mrp=middle_mrp, purchase_rate=Decimal("0"), sale_rate=base_sale_rate, current_qty=0,
             )
         elif batch.expiry_date != line.expiry_date:
             raise ValidationError("An existing batch has a different expiry date.")
@@ -189,7 +196,7 @@ def receive_purchase(
         batch.purchase_rate = round4(
             (batch.purchase_rate * batch.current_qty + amounts.taxable) / (batch.current_qty + added)
         )
-        batch.sale_rate = line.sale_rate
+        batch.sale_rate = base_sale_rate
         batch.current_qty += added
         batch.full_clean()
         batch.save()

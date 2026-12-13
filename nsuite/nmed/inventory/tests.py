@@ -94,6 +94,52 @@ class OpeningStockTests(TestCase):
                 self.assertTrue(response.context["form"].errors)
         self.assertFalse(Batch.unscoped_objects.exists())
 
+    def test_batch_sale_rate_can_be_corrected_in_selected_unit(self):
+        self.product.strips_per_box = 5
+        self.product.save(update_fields=["strips_per_box"])
+        batch = Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.product, batch_number="ABC", expiry_date=date(2030, 8, 31),
+            mrp=Decimal("100"), purchase_rate=Decimal("2"), sale_rate=Decimal("300"), current_qty=10,
+        )
+        operator = get_user_model().objects.create_user(
+            username="operator", role="BILLING", tenant=self.tenant
+        )
+        self.client.force_login(operator)
+        url = reverse("batch_sale_rate", args=[batch.pk])
+        self.assertContains(self.client.get(reverse("batch_list")), url)
+        self.assertContains(self.client.get(url), "Medicine / ABC")
+        self.assertRedirects(self.client.post(url, {"unit": "BOX", "sale_rate": "300"}), reverse("batch_list"))
+        batch.refresh_from_db()
+        self.assertEqual((batch.sale_rate, batch.current_qty), (Decimal("6"), 10))
+        sales = self.client.get(reverse("sales_create"))
+        self.assertContains(sales, 'data-base-rate="6.0000"')
+        self.assertContains(sales, 'data-units-per-strip="10"')
+        self.assertContains(sales, 'data-strips-per-box="5"')
+        self.assertFalse(StockMovement.unscoped_objects.exists())
+
+    def test_batch_sale_rate_is_tenant_scoped_and_validated(self):
+        batch = Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.product, batch_number="ABC", expiry_date=date(2030, 8, 31),
+            mrp=Decimal("100"), purchase_rate=Decimal("2"), sale_rate=Decimal("3"), current_qty=10,
+        )
+        other_batch = Batch.unscoped_objects.create(
+            tenant=self.other, product=self.other_product, batch_number="OTHER", expiry_date=date(2030, 8, 31),
+            mrp=Decimal("100"), purchase_rate=Decimal("2"), sale_rate=Decimal("3"), current_qty=10,
+        )
+        url = reverse("batch_sale_rate", args=[batch.pk])
+        self.client.force_login(self.reader)
+        self.assertEqual(self.client.post(url, {"unit": "UNIT", "sale_rate": "10"}).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(
+            self.client.post(reverse("batch_sale_rate", args=[other_batch.pk]), {
+                "unit": "UNIT", "sale_rate": "10",
+            }).status_code, 404,
+        )
+        response = self.client.post(url, {"unit": "STRIP", "sale_rate": "0.0001"})
+        self.assertContains(response, "Sale rate is too small to represent per base unit.")
+        batch.refresh_from_db()
+        self.assertEqual(batch.sale_rate, Decimal("3"))
+
     def test_reject_conflicting_batch_and_cross_tenant_product(self):
         self.client.force_login(self.admin)
         self.client.post(reverse("opening_stock"), self.data)
