@@ -51,6 +51,96 @@ class OpeningStockTests(TestCase):
     def tearDown(self):
         clear_tenant_context()
 
+    def test_inventory_lists_product_totals_and_details_for_own_tenant(self):
+        today = timezone.localdate()
+        for number, days, quantity, quarantine in (
+            ("available", 100, 10, False),
+            ("expired", -1, 7, False),
+            ("quarantined", 100, 3, True),
+            ("empty", 100, 0, False),
+        ):
+            Batch.unscoped_objects.create(
+                tenant=self.tenant, product=self.product, batch_number=number,
+                expiry_date=today + timedelta(days=days), mrp=Decimal("10"),
+                purchase_rate=Decimal("1.25"), sale_rate=Decimal("2.50"),
+                current_qty=quantity, quarantine=quarantine,
+                quarantine_reason="Inspection" if quarantine else "",
+            )
+        Batch.unscoped_objects.create(
+            tenant=self.other, product=self.other_product, batch_number="other",
+            expiry_date=today, mrp=Decimal("10"), purchase_rate=Decimal("1"),
+            sale_rate=Decimal("2"), current_qty=99,
+        )
+        self.client.force_login(self.reader)
+        response = self.client.get(reverse("inventory_list"))
+        products = list(response.context["products"])
+        self.assertEqual([(p.pk, p.total_qty, p.batch_count) for p in products], [(self.product.pk, 20, 3)])
+        self.assertContains(response, reverse("inventory_product", args=[self.product.pk]))
+        self.assertNotContains(response, reverse("purchase_create"))
+        self.assertNotContains(response, reverse("opening_stock"))
+
+        response = self.client.get(reverse("inventory_product", args=[self.product.pk]))
+        self.assertEqual(response.context["total_qty"], 20)
+        self.assertEqual(
+            [batch.batch_number for batch in response.context["batches"]],
+            ["expired", "available", "quarantined"],
+        )
+        self.assertContains(response, "Inspection")
+        self.assertContains(response, "1.2500")
+        self.assertContains(response, "2.5000")
+        self.assertNotContains(response, ">empty<")
+        self.assertNotContains(response, ">other<")
+        self.assertEqual(
+            self.client.get(reverse("inventory_product", args=[self.other_product.pk])).status_code, 404
+        )
+
+    def test_inventory_zero_stock_search_and_stock_entry_permissions(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("inventory_list"), {"q": "medic"})
+        product = response.context["products"].get()
+        self.assertEqual((product.total_qty, product.batch_count), (0, 0))
+        self.assertContains(response, reverse("opening_stock"))
+        self.assertContains(response, reverse("purchase_create"))
+        self.assertContains(
+            self.client.get(reverse("inventory_product", args=[self.product.pk])), "No matching batches."
+        )
+        self.assertEqual(
+            self.client.get(reverse("inventory_list"), {"q": "missing"}).context["products"].count(), 0
+        )
+        billing = get_user_model().objects.create_user(
+            username="billing-inventory", role="BILLING", tenant=self.tenant
+        )
+        self.client.force_login(billing)
+        response = self.client.get(reverse("inventory_list"))
+        self.assertContains(response, reverse("purchase_create"))
+        self.assertNotContains(response, reverse("opening_stock"))
+
+    def test_product_batches_search_and_filters(self):
+        today = timezone.localdate()
+        for number, days, qty in (("LOT-A", -1, 10), ("LOT-B", 100, 5), ("LOT-C", -1, 0)):
+            Batch.unscoped_objects.create(
+                tenant=self.tenant, product=self.product, batch_number=number,
+                expiry_date=today + timedelta(days=days), mrp=Decimal("10"),
+                purchase_rate=Decimal("1"), sale_rate=Decimal("2"), current_qty=qty,
+            )
+        self.client.force_login(self.reader)
+        url = reverse("inventory_product", args=[self.product.pk])
+        response = self.client.get(url, {"q": "lot-a", "status": "expired"})
+        self.assertEqual([batch.batch_number for batch in response.context["batches"]], ["LOT-A"])
+        self.assertEqual(response.context["total_qty"], 15)
+        self.assertContains(response, 'aria-label="Search batch"')
+        self.assertContains(response, 'name="status" value="expired"')
+        self.assertNotContains(response, "<th>Product</th>")
+        html = response.content.decode()
+        self.assertLess(html.index('aria-label="Search batch"'), html.index("</form>", html.index('aria-label="Search batch"')))
+        self.assertLess(html.index("</form>", html.index('aria-label="Search batch"')), html.index("<table"))
+        self.assertEqual(
+            list(self.client.get(url, {"q": "missing"}).context["batches"]), []
+        )
+        all_batches = self.client.get(reverse("batch_list"), {"q": "Medicine"})
+        self.assertEqual(len(all_batches.context["batches"]), 3)
+        self.assertContains(all_batches, "<th>Product</th>")
+
     def test_opening_stock_creates_and_accumulates_with_movements(self):
         self.client.force_login(self.admin)
         self.assertRedirects(self.client.post(reverse("opening_stock"), self.data), reverse("batch_list"))

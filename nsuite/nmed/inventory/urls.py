@@ -4,6 +4,8 @@ from . import views
 
 urlpatterns = [
     path("", views.BatchListView.as_view(), name="batch_list"),
+    path("products/", views.InventoryListView.as_view(), name="inventory_list"),
+    path("products/<uuid:pk>/", views.ProductBatchListView.as_view(), name="inventory_product"),
     path("opening/", views.OpeningStockView.as_view(), name="opening_stock"),
     path("<uuid:pk>/sale-rate/", views.BatchSaleRateView.as_view(), name="batch_sale_rate"),
     path("quarantine/", views.QuarantinedStockListView.as_view(), name="quarantined_stock_list"),

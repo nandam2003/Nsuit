@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.core.exceptions import SuspiciousOperation, ValidationError
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -10,6 +11,7 @@ from django.views import View
 from django.views.generic import FormView, ListView
 from nsuite_core.permissions import AdminRequiredMixin, BillingRequiredMixin, TenantRequiredMixin
 
+from nmed.catalog.models import Product
 from nmed.purchasing.models import PurchaseInvoice, PurchaseItem
 
 from .forms import BatchSaleRateForm, OpeningStockEntryForm
@@ -17,16 +19,34 @@ from .models import Batch, QuarantinedStock
 from .services import receive_opening_stock, release_quarantined_stock, update_batch_sale_rate
 
 
+class InventoryListView(TenantRequiredMixin, ListView):
+    model = Product
+    template_name = "nmed/inventory/product_list.html"
+    context_object_name = "products"
+
+    def get_queryset(self):
+        batches = Q(batches__tenant_id=self.request.user.tenant_id, batches__current_qty__gt=0)
+        queryset = super().get_queryset().select_related("manufacturer").annotate(
+            total_qty=Sum("batches__current_qty", filter=batches, default=0),
+            batch_count=Count("batches", filter=batches),
+        )
+        query = self.request.GET.get("q", "").strip()
+        if query:
+            queryset = queryset.filter(name__icontains=query)
+        return queryset.order_by("name", "pk")
+
+
 class BatchListView(TenantRequiredMixin, ListView):
     model = Batch
     template_name = "nmed/inventory/batch_list.html"
     context_object_name = "batches"
+    search_field = "product__name__icontains"
 
     def get_queryset(self):
         queryset = super().get_queryset().select_related("tenant", "product", "product__manufacturer")
         query = self.request.GET.get("q", "").strip()
         if query:
-            queryset = queryset.filter(product__name__icontains=query)
+            queryset = queryset.filter(**{self.search_field: query})
         status = self.request.GET.get("status", "")
         if status:
             today = timezone.localdate()
@@ -43,6 +63,25 @@ class BatchListView(TenantRequiredMixin, ListView):
             else:
                 raise SuspiciousOperation("Unknown expiry status.")
         return queryset.order_by("expiry_date", "product__name", "batch_number")
+
+
+class ProductBatchListView(BatchListView):
+    search_field = "batch_number__icontains"
+
+    @cached_property
+    def product(self):
+        return get_object_or_404(Product.objects.select_related("manufacturer"), pk=self.kwargs["pk"])
+
+    def get_queryset(self):
+        return super().get_queryset().filter(product=self.product, current_qty__gt=0)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["product"] = self.product
+        context["total_qty"] = Batch.objects.filter(
+            product=self.product, current_qty__gt=0
+        ).aggregate(total=Sum("current_qty", default=0))["total"]
+        return context
 
 
 class OpeningStockView(AdminRequiredMixin, TenantRequiredMixin, FormView):
