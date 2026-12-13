@@ -88,6 +88,7 @@
         <div class="form-row" style="margin-top:.6rem">
           {{ line.as_p }}
         </div>
+        <div class="available-stock text-sm text-muted" aria-live="polite"></div>
       </div>
       {% endfor %}
     </div>
@@ -101,6 +102,7 @@
         <div class="form-row" style="margin-top:.6rem">
           {{ formset.empty_form.as_p }}
         </div>
+        <div class="available-stock text-sm text-muted" aria-live="polite"></div>
       </div>
     </template>
 
@@ -310,6 +312,14 @@
     }
   }
 
+  function updateAvailableStock(fieldset) {
+    const option = fieldset.querySelector("select[name$='-batch']").selectedOptions[0];
+    const stock = fieldset.querySelector(".available-stock");
+    stock.textContent = option && option.value
+      ? `Available stock: ${option.dataset.availableStock} ${option.dataset.baseUnit} (when form loaded)`
+      : "";
+  }
+
   function initProductLine(row) {
     const product = row.querySelector("select[name$='-product']");
     const batch = row.querySelector("select[name$='-batch']");
@@ -323,6 +333,7 @@
       batch.value = Array.from(batch.options).some((option) => option.value === selected) ? selected : "";
       if (resetRate === true && selected && batch.value !== selected) setDefaultRate(row);
       updateUnitLabels(row);
+      updateAvailableStock(row);
     }
     product.addEventListener("change", function () { updateBatches(true); });
     updateBatches();
@@ -334,7 +345,10 @@
   });
   salesForm.addEventListener("change", function (e) {
     if (e.target.name.endsWith("-batch") || e.target.name.endsWith("-unit")) setDefaultRate(e.target.closest(".item-fieldset"));
-    if (e.target.name.endsWith("-batch")) updateUnitLabels(e.target.closest(".item-fieldset"));
+    if (e.target.name.endsWith("-batch")) {
+      updateUnitLabels(e.target.closest(".item-fieldset"));
+      updateAvailableStock(e.target.closest(".item-fieldset"));
+    }
     schedulePreview();
   });
 

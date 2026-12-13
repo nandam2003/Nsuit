@@ -64,6 +64,9 @@
             {% endif %}
           </td>
           <td>
+            {% if user.can_post_invoices or user.is_superuser %}
+            <a href="{% url 'batch_sale_rate' batch.pk %}" class="btn btn-ghost btn-xs">Edit Sale Rate</a>
+            {% endif %}
             {% if batch.is_expired and batch.current_qty > 0 %}
               {% if user.can_post_invoices or user.is_superuser %}
               <a href="{% url 'expiry_return_choices' batch.pk %}" class="btn btn-ghost btn-xs">Expiry Return</a>

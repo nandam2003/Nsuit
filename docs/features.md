@@ -37,6 +37,8 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
 - **Stock & Batches** (`/inventory/`) — searchable list of all batches,
   filterable by All / Expired / Critical / Short expiry, showing product,
   batch, expiry, MRP, remaining stock, and status.
+  Billing users can correct a batch's tax-exclusive sale rate per selected
+  unit; future sales use the updated rate.
 - **Opening Stock** (`/inventory/opening/`) — audited entry for starting
   balances. Search or browse products, then select a full expiry date using
   the calendar.
@@ -50,11 +52,14 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
 ## Purchasing
 
 - **Record Purchase** (`/purchase/new/`) — multi-line supplier bill entry:
-  searchable product selection and a batch number for each item,
+  searchable product selection, a batch number, and the exact expiry date for each item,
   tax-inclusive or -exclusive rates, free units, per-line discounts
   (optional, default to zero), freight and adjustments (added to totals and
   the supplier ledger, with no additional GST applied to them), and GST
   that defaults from the product but can be overridden per line.
+  MRP and sale rate are entered per selected unit; MRP must convert exactly
+  to two decimal places per middle pack, and sale rate is stored per base
+  unit rounded to four decimal places.
 - **Purchase Bills** (`/purchase/`) — list/detail of finalized purchases.
   Purchase cancellation is not implemented.
 - **Purchase Debit Notes** (`/purchase/returns/`) — partial purchase
@@ -74,6 +79,8 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
     quantity and free quantity, tax-exclusive
     rate (defaulted from the batch's per-unit sale rate, operator can
     override), and line discount.
+    Selecting a batch shows its available stock in base units as of when
+    the form loaded; finalizing rechecks current stock.
   - A **live, read-only estimate** recalculates totals as you type, using
     the same Decimal tax/rounding logic as final posting; it warns if a
     credit sale would exceed the customer's credit limit (non-blocking).

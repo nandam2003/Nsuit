@@ -196,6 +196,8 @@ class SalesViewsTests(TestCase):
         )
         self.assertIn('data-base-rate="6.0000"', batch_widget)
         self.assertIn(f'data-product-id="{self.batch.product_id}"', batch_widget)
+        self.assertIn('data-available-stock="500"', batch_widget)
+        self.assertIn('data-base-unit="Tablet"', batch_widget)
 
     def test_selected_product_must_match_batch(self):
         self.client.force_login(self.user)

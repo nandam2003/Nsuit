@@ -113,17 +113,53 @@ class PurchaseServiceTests(TestCase):
         self.assertEqual(Batch.objects.count(), 2)
         self.assertEqual(StockMovement.objects.count(), 2)
 
+    def test_selected_units_normalize_prices_and_match_existing_batch(self):
+        self.product.strips_per_box = 5
+        self.product.save(update_fields=["strips_per_box"])
+        lines = [
+            replace(self.line, unit="BOX", mrp=Decimal("500"), sale_rate=Decimal("300"), quantity=1, free_quantity=0),
+            replace(self.line, unit="STRIP", mrp=Decimal("100"), sale_rate=Decimal("60"), quantity=1, free_quantity=0),
+            replace(self.line, unit="UNIT", mrp=Decimal("10"), sale_rate=Decimal("6"), quantity=1, free_quantity=0),
+        ]
+        invoice = receive_purchase(**{**self.data, "lines": lines})
+        batch = Batch.objects.get()
+        self.assertEqual((batch.mrp, batch.sale_rate, batch.current_qty), (Decimal("100"), Decimal("6"), 61))
+        self.assertEqual(invoice.items.filter(batch=batch).count(), 3)
+
+    def test_price_conversion_precision_and_unrepresentable_amounts(self):
+        self.product.strips_per_box = 3
+        self.product.save(update_fields=["strips_per_box"])
+        line = replace(self.line, unit="BOX", mrp=Decimal("300"), sale_rate=Decimal("1"))
+        receive_purchase(**{**self.data, "lines": [line]})
+        self.assertEqual(Batch.objects.get().sale_rate, Decimal("0.0333"))
+        for changes, error in (
+            ({"mrp": Decimal("100")}, "MRP must convert exactly"),
+            ({"sale_rate": Decimal("0.0001")}, "Sale rate is too small"),
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesMessage(ValidationError, error):
+                    receive_purchase(**{
+                        **self.data, "supplier_invoice_no": "SUP-2",
+                        "lines": [replace(line, **changes)],
+                    })
+        self.assertEqual(PurchaseInvoice.objects.count(), 1)
+
     def test_conflicting_expiry_rolls_back_invoice_sequence_stock_and_ledger(self):
         receive_purchase(**self.data)
-        with self.assertRaises(ValidationError):
+        with self.assertRaisesMessage(ValidationError, "An existing batch has a different expiry date."):
             receive_purchase(**{
                 **self.data, "supplier_invoice_no": "SUP-2",
-                "lines": [replace(self.line, expiry_date=date(2030, 9, 30))],
+                "lines": [replace(self.line, expiry_date=date(2030, 8, 15))],
             })
         self.assertEqual(PurchaseInvoice.objects.count(), 1)
         self.assertEqual(InvoiceSequence.objects.get().last_number, 1)
         self.assertEqual(Batch.objects.get().current_qty, 110)
         self.assertEqual(PartyLedgerEntry.objects.count(), 1)
+
+    def test_invalid_expiry_date_is_rejected(self):
+        with self.assertRaisesMessage(ValidationError, "A valid expiry date is required."):
+            receive_purchase(**{**self.data, "lines": [replace(self.line, expiry_date=None)]})
+        self.assertFalse(PurchaseInvoice.objects.exists())
 
     def test_reject_duplicate_and_cross_tenant_product(self):
         receive_purchase(**self.data)
@@ -208,6 +244,43 @@ class PurchaseViewsTests(TestCase):
             **self.data, "lines-0-expiry": "2030-08-31",
         })
         self.assertEqual(response.status_code, 302)
+
+    def test_purchase_preserves_and_displays_exact_expiry_date(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("purchase_create"), {
+            **self.data, "lines-0-expiry": "2030-08-15",
+        })
+        invoice = PurchaseInvoice.unscoped_objects.get()
+        self.assertRedirects(response, reverse("purchase_detail", args=[invoice.pk]))
+        self.assertEqual(Batch.unscoped_objects.get().expiry_date, date(2030, 8, 15))
+        self.assertEqual(PurchaseItem.unscoped_objects.get().expiry_date, date(2030, 8, 15))
+        self.assertContains(self.client.get(reverse("purchase_detail", args=[invoice.pk])), "15/08/2030")
+        self.assertContains(self.client.get(reverse("batch_list")), "15/08/2030")
+        self.assertContains(self.client.get(reverse("sales_create")), "15/08/2030")
+
+    def test_purchase_prices_follow_selected_unit_in_sales(self):
+        self.product.strips_per_box = 5
+        self.product.save(update_fields=["strips_per_box"])
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("purchase_create"), {
+            **self.data, "lines-0-unit": "BOX", "lines-0-mrp": "500", "lines-0-sale_rate": "300",
+        })
+        self.assertEqual(response.status_code, 302)
+        batch = Batch.unscoped_objects.get()
+        self.assertEqual((batch.mrp, batch.sale_rate), (Decimal("100"), Decimal("6")))
+        sales_form = self.client.get(reverse("sales_create"))
+        self.assertContains(sales_form, 'data-base-rate="6.0000"')
+        self.assertContains(sales_form, "MRP: ₹100.00")
+
+    def test_purchase_shows_unrepresentable_mrp_error(self):
+        self.product.strips_per_box = 3
+        self.product.save(update_fields=["strips_per_box"])
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("purchase_create"), {
+            **self.data, "lines-0-unit": "BOX", "lines-0-mrp": "100",
+        })
+        self.assertContains(response, "MRP must convert exactly to two decimal places per middle pack.")
+        self.assertFalse(PurchaseInvoice.unscoped_objects.exists())
 
     def test_purchase_requires_at_least_one_item(self):
         self.client.force_login(self.user)

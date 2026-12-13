@@ -84,6 +84,7 @@ class BatchSelect(forms.Select):
                 "data-middle-unit": batch.product.middle_pack_label,
                 "data-outer-unit": batch.product.outer_pack_label,
                 "data-product-id": str(batch.product_id),
+                "data-available-stock": str(batch.current_qty),
             })
         return option
 
