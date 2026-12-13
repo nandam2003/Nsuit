@@ -85,8 +85,6 @@
           <div class="item-fieldset__legend">Item {{ forloop.counter }}</div>
           <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
         </div>
-        <label for="batch-search-{{ forloop.counter0 }}">Search product or batch</label>
-        <input id="batch-search-{{ forloop.counter0 }}" class="batch-search" type="search" autocomplete="off" placeholder="Type product or batch…">
         <div class="form-row" style="margin-top:.6rem">
           {{ line.as_p }}
         </div>
@@ -100,8 +98,6 @@
           <div class="item-fieldset__legend">Item</div>
           <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
         </div>
-        <label for="batch-search-__prefix__">Search product or batch</label>
-        <input id="batch-search-__prefix__" class="batch-search" type="search" autocomplete="off" placeholder="Type product or batch…">
         <div class="form-row" style="margin-top:.6rem">
           {{ formset.empty_form.as_p }}
         </div>
@@ -137,6 +133,7 @@
   #sales-lines label, #purchase-lines label { margin-top:.5rem; font-size:.82rem; }
 </style>
 
+{% include "nmed/product_search_script.html" %}
 <script>
   const salesForm = document.getElementById("sales-form");
   const salesLines = document.getElementById("sales-lines");
@@ -179,17 +176,6 @@
         }
       }
     }, 350);
-  }
-
-  function filterOptions(select, search) {
-    const term = search.trim().toLocaleLowerCase();
-    for (const option of select.options) {
-      option.hidden = Boolean(option.value) && !option.text.toLocaleLowerCase().includes(term);
-    }
-    if (select.selectedOptions.length && select.selectedOptions[0].hidden) {
-      select.value = "";
-      if (select.name.endsWith("-batch")) setDefaultRate(select.closest(".item-fieldset"));
-    }
   }
 
   // Single searchable combobox: tap to browse the full list, type to filter.
@@ -318,11 +304,32 @@
     if (!batch || !unit) return;
     const sel = batch.selectedOptions[0];
     const labels = { BOX: sel ? sel.dataset.outerUnit : "", STRIP: sel ? sel.dataset.middleUnit : "", UNIT: sel ? sel.dataset.baseUnit : "" };
-    for (const opt of unit.options) { if (labels[opt.value]) opt.textContent = labels[opt.value]; }
+    for (const opt of unit.options) {
+      if (!opt.dataset.defaultLabel) opt.dataset.defaultLabel = opt.textContent;
+      opt.textContent = labels[opt.value] || opt.dataset.defaultLabel;
+    }
+  }
+
+  function initProductLine(row) {
+    const product = row.querySelector("select[name$='-product']");
+    const batch = row.querySelector("select[name$='-batch']");
+    const options = Array.from(batch.options);
+    if (!product.value && batch.selectedOptions[0]?.value) {
+      product.value = batch.selectedOptions[0].dataset.productId;
+    }
+    function updateBatches(resetRate) {
+      const selected = batch.value;
+      batch.replaceChildren(...options.filter((option) => !option.value || option.dataset.productId === product.value));
+      batch.value = Array.from(batch.options).some((option) => option.value === selected) ? selected : "";
+      if (resetRate === true && selected && batch.value !== selected) setDefaultRate(row);
+      updateUnitLabels(row);
+    }
+    product.addEventListener("change", function () { updateBatches(true); });
+    updateBatches();
+    initProductSearch(product);
   }
 
   salesForm.addEventListener("input", function (e) {
-    if (e.target.classList.contains("batch-search")) filterOptions(e.target.closest(".item-fieldset").querySelector("select[name$='-batch']"), e.target.value);
     schedulePreview();
   });
   salesForm.addEventListener("change", function (e) {
@@ -338,12 +345,11 @@
       if (legend) legend.textContent = `Item ${index + 1}`;
       const removeBtn = row.querySelector(".remove-line");
       if (removeBtn) removeBtn.disabled = rows.length === 1;
-      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby]").forEach(function (el) {
-        for (const attr of ["name","id","for","aria-describedby","aria-labelledby"]) {
+      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby],[aria-controls]").forEach(function (el) {
+        for (const attr of ["name","id","for","aria-describedby","aria-labelledby","aria-controls"]) {
           if (el.hasAttribute(attr)) {
             el.setAttribute(attr, el.getAttribute(attr)
-              .replace(/lines-\d+-/g, `lines-${index}-`)
-              .replace(/batch-search-\d+/g, `batch-search-${index}`));
+              .replace(/lines-\d+-/g, `lines-${index}-`));
           }
         }
       });
@@ -357,9 +363,9 @@
     const html = document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count));
     salesLines.insertAdjacentHTML("beforeend", html);
     updateLines();
-    updateUnitLabels(salesLines.lastElementChild);
+    initProductLine(salesLines.lastElementChild);
     schedulePreview();
-    salesLines.lastElementChild.querySelector(".batch-search")?.focus();
+    salesLines.lastElementChild.querySelector(".product-search")?.focus();
   }
 
   addLine.addEventListener("click", appendLine);
@@ -372,19 +378,21 @@
   });
 
   if (salesLines.querySelectorAll(".item-fieldset").length === 0) appendLine();
-  else updateLines();
-  salesLines.querySelectorAll(".item-fieldset").forEach(updateUnitLabels);
+  else {
+    updateLines();
+    salesLines.querySelectorAll(".item-fieldset").forEach(initProductLine);
+  }
 
   initSearchSelect(document.getElementById("customer-search"), document.getElementById("id_customer"), document.getElementById("customer-menu"));
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "F2") {
       e.preventDefault();
-      document.getElementById("batch-search-0")?.focus();
+      salesLines.querySelector(".product-search")?.focus();
     } else if (e.altKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       salesForm.requestSubmit();
-    } else if (e.key === "Enter" && e.target instanceof HTMLInputElement && !e.altKey && !e.ctrlKey && !e.metaKey) {
+    } else if (e.key === "Enter" && !e.defaultPrevented && e.target instanceof HTMLInputElement && !e.altKey && !e.ctrlKey && !e.metaKey) {
       const fields = Array.from(salesForm.querySelectorAll("input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])"))
         .filter((el) => !el.closest(".native-select-hidden"));
       const idx = fields.indexOf(e.target);

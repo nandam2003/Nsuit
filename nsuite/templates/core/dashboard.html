@@ -81,6 +81,45 @@
   </div>
 </div>
 
+<div class="card">
+  <div class="card__header" style="flex-wrap:wrap;gap:1rem">
+    <div>
+      <div class="card__title">Products expiring soon</div>
+      <div class="card__subtitle">In-stock batches expiring within {{ selected_expiry_days }} days, including today</div>
+    </div>
+    <form method="get" style="display:flex;align-items:center;gap:.5rem">
+      <label for="expiry-days">Expiry within</label>
+      <select id="expiry-days" name="expiry_days" class="form-control">
+        {% for days in expiry_day_options %}
+        <option value="{{ days }}"{% if days == selected_expiry_days %} selected{% endif %}>{{ days }} days</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-outline btn-sm">Apply</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Product</th><th>Batch</th><th>Expiry date</th><th>Days left</th><th class="col-num">Stock</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {% for batch in expiring_batches %}
+        <tr>
+          <td>{{ batch.product.name }}</td>
+          <td class="td-mono">{{ batch.batch_number }}</td>
+          <td>{{ batch.expiry_date|date:"d M Y" }}</td>
+          <td>{{ batch.days_to_expiry }}</td>
+          <td class="td-num">{{ batch.current_qty }} <span class="text-muted">{{ batch.product.base_unit_label }}</span></td>
+          <td>{% if batch.quarantine %}<span class="badge badge-blue">Quarantined</span>{% else %}In stock{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-s);padding:2.5rem">No batches expiring within {{ selected_expiry_days }} days.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
 <!-- Quick action grid -->
 <div class="card">
   <div class="card__header">

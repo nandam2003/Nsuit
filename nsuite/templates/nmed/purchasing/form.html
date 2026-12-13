@@ -94,6 +94,7 @@
   #purchase-lines label { margin-top:.5rem; font-size:.82rem; }
 </style>
 
+{% include "nmed/product_search_script.html" %}
 <script>
   const purchaseLines = document.getElementById("purchase-lines");
   const addLine = document.getElementById("add-line");
@@ -106,8 +107,8 @@
       if (legend) legend.textContent = `Item ${index + 1}`;
       const removeBtn = row.querySelector(".remove-line");
       if (removeBtn) removeBtn.disabled = rows.length === 1;
-      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby]").forEach(function (el) {
-        for (const attr of ["name","id","for","aria-describedby","aria-labelledby"]) {
+      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby],[aria-controls]").forEach(function (el) {
+        for (const attr of ["name","id","for","aria-describedby","aria-labelledby","aria-controls"]) {
           if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).replace(/lines-\d+-/g, `lines-${index}-`));
         }
       });
@@ -122,7 +123,10 @@
     if (!product || !unit) return;
     const sel = product.selectedOptions[0];
     const labels = { BOX: sel ? sel.dataset.outerUnit : "", STRIP: sel ? sel.dataset.middleUnit : "", UNIT: sel ? sel.dataset.baseUnit : "" };
-    for (const opt of unit.options) { if (labels[opt.value]) opt.textContent = labels[opt.value]; }
+    for (const opt of unit.options) {
+      if (!opt.dataset.defaultLabel) opt.dataset.defaultLabel = opt.textContent;
+      opt.textContent = labels[opt.value] || opt.dataset.defaultLabel;
+    }
   }
 
   function appendLine() {
@@ -130,6 +134,7 @@
     purchaseLines.insertAdjacentHTML("beforeend", document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count)));
     updateLines();
     updateUnitLabels(purchaseLines.lastElementChild);
+    initProductSearch(purchaseLines.lastElementChild.querySelector("select[name$='-product']"));
   }
 
   addLine.addEventListener("click", appendLine);
@@ -142,7 +147,12 @@
   });
 
   if (purchaseLines.querySelectorAll(".item-fieldset").length === 0) appendLine();
-  else updateLines();
-  purchaseLines.querySelectorAll(".item-fieldset").forEach(updateUnitLabels);
+  else {
+    updateLines();
+    purchaseLines.querySelectorAll(".item-fieldset").forEach(function (row) {
+      updateUnitLabels(row);
+      initProductSearch(row.querySelector("select[name$='-product']"));
+    });
+  }
 </script>
 {% endblock %}

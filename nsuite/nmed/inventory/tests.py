@@ -44,7 +44,7 @@ class OpeningStockTests(TestCase):
         )
         self.data = {
             "submission_key": str(uuid4()),
-            "product": str(self.product.pk), "batch_number": "ABC", "expiry": "08/30",
+            "product": str(self.product.pk), "batch_number": "ABC", "expiry": "2030-08-31",
             "mrp": "100", "purchase_rate": "2.50", "sale_rate": "3.50", "quantity": "10",
         }
 
@@ -64,11 +64,41 @@ class OpeningStockTests(TestCase):
         self.assertEqual(list(StockMovement.unscoped_objects.values_list("qty_change", flat=True)), [10, 10])
         self.assertContains(self.client.get(reverse("batch_list")), "ABC")
 
+    def test_opening_stock_accepts_calendar_dates(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("opening_stock"))
+        self.assertContains(response, 'Select product</label>')
+        self.assertContains(response, 'function initProductSearch(select)')
+        self.assertContains(response, 'type="date"', count=1)
+        self.assertNotContains(response, 'name="expiry_calendar"')
+        for number, expiry, expected in (
+            ("full-date", "2030-12-12", date(2030, 12, 12)),
+            ("leap-day", "2032-02-29", date(2032, 2, 29)),
+        ):
+            with self.subTest(number=number):
+                response = self.client.post(reverse("opening_stock"), {
+                    **self.data, "submission_key": str(uuid4()), "batch_number": number,
+                    "expiry": expiry,
+                })
+                self.assertRedirects(response, reverse("batch_list"))
+                self.assertEqual(Batch.unscoped_objects.get(batch_number=number).expiry_date, expected)
+        self.assertContains(self.client.get(reverse("batch_list")), "12/12/2030")
+
+    def test_opening_stock_rejects_invalid_or_missing_dates(self):
+        self.client.force_login(self.admin)
+        for expiry in ("2030-02-30", "0000-12-12", "", "08/30"):
+            with self.subTest(expiry=expiry):
+                response = self.client.post(reverse("opening_stock"), {
+                    **self.data, "expiry": expiry,
+                })
+                self.assertTrue(response.context["form"].errors)
+        self.assertFalse(Batch.unscoped_objects.exists())
+
     def test_reject_conflicting_batch_and_cross_tenant_product(self):
         self.client.force_login(self.admin)
         self.client.post(reverse("opening_stock"), self.data)
         response = self.client.post(
-            reverse("opening_stock"), {**self.data, "submission_key": str(uuid4()), "expiry": "09/30"}
+            reverse("opening_stock"), {**self.data, "submission_key": str(uuid4()), "expiry": "2030-09-30"}
         )
         self.assertContains(response, "different expiry or rate")
         response = self.client.post(
@@ -80,7 +110,7 @@ class OpeningStockTests(TestCase):
 
     def test_invalid_input_and_role_denied(self):
         self.client.force_login(self.admin)
-        for changes in ({"quantity": "0"}, {"expiry": "13/30"}, {"expiry": "8/30"}, {"expiry": "08/0000"}):
+        for changes in ({"quantity": "0"}, {"expiry": "2030-13-01"}, {"expiry": "2030-02-30"}):
             response = self.client.post(reverse("opening_stock"), {**self.data, **changes})
             self.assertTrue(response.context["form"].errors)
         self.client.force_login(self.reader)
@@ -132,6 +162,46 @@ class OpeningStockTests(TestCase):
         self.assertNotContains(response, ">critical<")
         self.assertNotContains(response, ">other<")
         self.assertEqual(self.client.get(reverse("batch_list"), {"status": "invalid"}).status_code, 400)
+
+    def test_dashboard_expiring_batches_windows_and_tenant_scope(self):
+        today = timezone.localdate()
+        for days in (-1, 0, 15, 16, 30, 31, 45, 46, 60, 61, 90, 91):
+            Batch.unscoped_objects.create(
+                tenant=self.tenant, product=self.product, batch_number=f"day-{days}",
+                expiry_date=today + timedelta(days=days), mrp=Decimal("10"),
+                purchase_rate=Decimal("1"), sale_rate=Decimal("2"), current_qty=10,
+                quarantine=days == 15,
+            )
+        Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.product, batch_number="empty",
+            expiry_date=today, mrp=Decimal("10"), purchase_rate=Decimal("1"),
+            sale_rate=Decimal("2"), current_qty=0,
+        )
+        Batch.unscoped_objects.create(
+            tenant=self.other, product=self.other_product, batch_number="other",
+            expiry_date=today, mrp=Decimal("10"), purchase_rate=Decimal("1"),
+            sale_rate=Decimal("2"), current_qty=10,
+        )
+        self.client.force_login(self.reader)
+        for days in (15, 30, 45, 60, 90):
+            with self.subTest(days=days):
+                response = self.client.get(reverse("dashboard"), {"expiry_days": days})
+                self.assertEqual(response.context["selected_expiry_days"], days)
+                self.assertEqual(
+                    [batch.batch_number for batch in response.context["expiring_batches"]],
+                    [f"day-{day}" for day in (0, 15, 16, 30, 31, 45, 46, 60, 61, 90) if day <= days],
+                )
+                self.assertContains(response, f'value="{days}" selected')
+                self.assertContains(response, "Quarantined")
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.context["selected_expiry_days"], 30)
+        self.assertContains(response, "Products expiring soon")
+        self.assertEqual(self.client.get(reverse("dashboard"), {"expiry_days": "invalid"}).status_code, 400)
+
+    def test_dashboard_expiring_batches_empty_state(self):
+        self.client.force_login(self.reader)
+        response = self.client.get(reverse("dashboard"))
+        self.assertContains(response, "No batches expiring within 30 days.")
 
 
 @skipUnlessDBFeature("has_select_for_update")

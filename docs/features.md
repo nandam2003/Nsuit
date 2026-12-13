@@ -38,7 +38,9 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
   filterable by All / Expired / Critical / Short expiry, showing product,
   batch, expiry, MRP, remaining stock, and status.
 - **Opening Stock** (`/inventory/opening/`) — audited entry for starting
-  balances; submissions use immutable movement references as idempotency
+  balances. Search or browse products, then select a full expiry date using
+  the calendar.
+  Submissions use immutable movement references as idempotency
   keys so replaying the form cannot double the quantity. Existing batches
   with conflicting expiry/rate are rejected rather than silently
   overwritten.
@@ -48,6 +50,7 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
 ## Purchasing
 
 - **Record Purchase** (`/purchase/new/`) — multi-line supplier bill entry:
+  searchable product selection and a batch number for each item,
   tax-inclusive or -exclusive rates, free units, per-line discounts
   (optional, default to zero), freight and adjustments (added to totals and
   the supplier ledger, with no additional GST applied to them), and GST
@@ -66,8 +69,9 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
   - Customer search/selection, bill date, invoice type (Tax Invoice / Bill
     of Supply), payment mode (Credit / Cash / UPI), bill-level discount,
     freight, and adjustment.
-  - Line items: product/batch search (FEFO-ordered — earliest expiry
-    first), unit (Box/Strip/Unit), billed and free quantity, tax-exclusive
+  - Line items: searchable product selection and that product's available
+    batches (FEFO-ordered — earliest expiry first), unit (Box/Strip/Unit),
+    quantity and free quantity, tax-exclusive
     rate (defaulted from the batch's per-unit sale rate, operator can
     override), and line discount.
   - A **live, read-only estimate** recalculates totals as you type, using

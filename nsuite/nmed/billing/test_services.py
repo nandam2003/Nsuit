@@ -173,6 +173,40 @@ class SalesViewsTests(TestCase):
         self.assertContains(response, 'data-base-unit="Tablet"')
         self.assertContains(response, "Base unit: Tablet")
 
+    def test_product_choices_and_batch_product_metadata(self):
+        self.client.force_login(self.user)
+        other = Product.unscoped_objects.create(
+            tenant=self.tenant, name="No stock", manufacturer=self.batch.product.manufacturer,
+            gst_rate=Decimal("12"),
+        )
+        response = self.client.get(reverse("sales_create"))
+        line = response.context["formset"].forms[0]
+        self.assertIn(other, line.fields["product"].queryset)
+        self.assertContains(response, f'data-product-id="{self.batch.product_id}"')
+        self.assertEqual(line.fields["quantity"].label, "Quantity")
+        self.assertNotContains(response, "Search product or batch")
+
+    def test_batch_options_show_batch_mrp_and_full_expiry(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("sales_create"))
+        batch_widget = str(response.context["formset"].forms[0]["batch"])
+        self.assertIn(
+            f">ABC [MRP: ₹100.00] (EXP: {self.batch.expiry_date:%d/%m/%Y})</option>",
+            batch_widget,
+        )
+        self.assertIn('data-base-rate="6.0000"', batch_widget)
+        self.assertIn(f'data-product-id="{self.batch.product_id}"', batch_widget)
+
+    def test_selected_product_must_match_batch(self):
+        self.client.force_login(self.user)
+        other = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Other", manufacturer=self.batch.product.manufacturer,
+            gst_rate=Decimal("12"),
+        )
+        response = self.client.post(reverse("sales_create"), {**self.data, "lines-0-product": str(other.pk)})
+        self.assertContains(response, "Select a batch for the selected product.")
+        self.assertFalse(SalesInvoice.unscoped_objects.exists())
+
     def test_sale_requires_at_least_one_item(self):
         self.client.force_login(self.user)
         data = {**self.data, "lines-TOTAL_FORMS": "0"}

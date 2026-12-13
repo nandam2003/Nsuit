@@ -43,8 +43,10 @@ def parse_expiry_str(expiry_str: str) -> date:
 
 
 def format_expiry(d: date) -> str:
-    """Format a stored expiry date back to MM/YY for display and PDF."""
-    return d.strftime("%m/%y")
+    """Keep the day visible when the expiry is not at the end of the month."""
+    if d == expiry_last_day(d.month, d.year):
+        return d.strftime("%m/%y")
+    return d.strftime("%d/%m/%Y")
 
 
 def financial_year_for(d: date) -> str:

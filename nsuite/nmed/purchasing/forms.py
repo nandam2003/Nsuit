@@ -39,7 +39,7 @@ class PurchaseEntryForm(forms.Form):
 
 class PurchaseLineForm(OpeningStockForm):
     unit = forms.ChoiceField(choices=[("", "---------"), *PurchaseItem.BillingUnit.choices], initial="")
-    quantity = forms.IntegerField(min_value=1, label="Billed quantity")
+    quantity = forms.IntegerField(min_value=1, label="Quantity")
     free_quantity = forms.IntegerField(min_value=0, initial=0, label="Free quantity")
     purchase_rate = forms.DecimalField(
         max_digits=10, decimal_places=4, min_value=Decimal("0"),
@@ -53,6 +53,10 @@ class PurchaseLineForm(OpeningStockForm):
         max_digits=5, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100"),
         required=False, label="GST rate (optional; defaults to product rate)",
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["product"].label = "Select product"
 
     def clean_discount_pct(self):
         return self.cleaned_data.get("discount_pct") or Decimal("0")

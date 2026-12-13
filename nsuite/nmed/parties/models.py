@@ -4,6 +4,7 @@ nmed.parties – Manufacturers, Suppliers, Medical Shops, Doctors.
 A single Party model covers all external entities with a party_type discriminator.
 This avoids duplicating address/contact fields across multiple models.
 """
+from decimal import Decimal
 from django.db import models
 from nsuite_core.models import TenantModel
 
@@ -50,7 +51,7 @@ class Party(TenantModel):
     aadhaar_no = models.CharField(max_length=12, blank=True)
 
     # Credit terms (for customer parties)
-    credit_limit = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    credit_limit = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
     credit_period_days = models.PositiveIntegerField(
         default=30,
         help_text="Credit period in days — used for ageing report",
@@ -60,7 +61,7 @@ class Party(TenantModel):
     opening_balance = models.DecimalField(
         max_digits=12,
         decimal_places=2,
-        default=0,
+        default=Decimal("0"),
         help_text="Positive = party owes us (DR); Negative = we owe party (CR)",
     )
     opening_balance_date = models.DateField(null=True, blank=True)
@@ -68,7 +69,7 @@ class Party(TenantModel):
     is_active = models.BooleanField(default=True)
     notes = models.TextField(blank=True)
 
-    class Meta:
+    class Meta(TenantModel.Meta):
         verbose_name = "Party"
         verbose_name_plural = "Parties"
         indexes = [

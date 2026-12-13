@@ -6,7 +6,6 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
-from nsuite_core.utils.dates import expiry_last_day
 
 from nmed.catalog.models import Product
 from nmed.tenants.models import Tenant
@@ -34,10 +33,8 @@ def receive_opening_stock(
         raise ValidationError("A valid opening-stock submission key is required.")
     if not batch_number or not batch_number.strip():
         raise ValidationError("Batch number is required.")
-    if not isinstance(expiry_date, date) or expiry_date != expiry_last_day(
-        expiry_date.month, expiry_date.year
-    ):
-        raise ValidationError("Expiry must be the last day of the printed month.")
+    if not isinstance(expiry_date, date):
+        raise ValidationError("A valid expiry date is required.")
     if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
         raise ValidationError("Opening quantity must be a positive number of base units.")
     for label, amount in (("MRP", mrp), ("Purchase rate", purchase_rate), ("Sale rate", sale_rate)):

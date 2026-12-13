@@ -6,7 +6,7 @@
   <p>These quantities are not included in sellable batch stock. Release only after inspection; expired stock cannot be released.</p>
   <table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th>Base units</th><th></th></tr></thead><tbody>
   {% for holding in holdings %}
-  <tr><td>{{ holding.batch.product.name }}</td><td>{{ holding.batch.batch_number }}</td><td>{{ holding.batch.expiry_date|date:"m/y" }}</td><td>{{ holding.quantity }}</td>
+  <tr><td>{{ holding.batch.product.name }}</td><td>{{ holding.batch.batch_number }}</td><td>{{ holding.batch.expiry_date|date:"d/m/Y" }}</td><td>{{ holding.quantity }}</td>
     <td>{% if user.is_admin %}<form method="post" action="{% url 'quarantine_release' holding.pk %}">{% csrf_token %}<button type="submit">Release</button></form>{% endif %}</td></tr>
   {% empty %}<tr><td colspan="5">No returned stock held in quarantine.</td></tr>{% endfor %}
   </tbody></table>

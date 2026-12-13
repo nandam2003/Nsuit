@@ -1,0 +1,98 @@
+<script>
+  function initProductSearch(select) {
+    const options = Array.from(select.options).filter((option) => option.value);
+    const wrapper = document.createElement("div");
+    wrapper.className = "combo";
+    const input = document.createElement("input");
+    input.type = "search";
+    input.id = select.id + "-search";
+    input.className = "form-control combo__input product-search";
+    input.autocomplete = "off";
+    input.placeholder = "Tap to browse, or type to search products";
+    input.required = true;
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-autocomplete", "list");
+    const menu = document.createElement("div");
+    menu.id = select.id + "-menu";
+    menu.className = "combo__menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+    input.setAttribute("aria-controls", menu.id);
+    const label = select.parentElement.querySelector(`label[for="${select.id}"]`);
+    if (label) label.htmlFor = input.id;
+    select.before(wrapper);
+    wrapper.append(input, menu);
+    select.classList.add("native-select-hidden");
+    select.required = false;
+    let activeIndex = -1;
+
+    function close() {
+      menu.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      activeIndex = -1;
+    }
+
+    function choose(option) {
+      select.value = option.value;
+      input.value = option.text;
+      input.setCustomValidity("");
+      close();
+      select.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+
+    function open(all) {
+      const term = all ? "" : input.value.trim().toLocaleLowerCase();
+      const matches = options.filter((option) => option.text.toLocaleLowerCase().includes(term));
+      menu.replaceChildren();
+      activeIndex = -1;
+      if (!matches.length) {
+        const empty = document.createElement("div");
+        empty.className = "combo__empty";
+        empty.textContent = "No matching products.";
+        menu.appendChild(empty);
+      }
+      matches.forEach(function (option) {
+        const item = document.createElement("div");
+        item.className = "combo__option" + (option.value === select.value ? " combo__option--selected" : "");
+        item.setAttribute("role", "option");
+        item.textContent = option.text;
+        item.addEventListener("mousedown", (event) => event.preventDefault());
+        item.addEventListener("click", () => choose(option));
+        menu.appendChild(item);
+      });
+      menu.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+
+    input.addEventListener("focus", function () { open(true); input.select(); });
+    input.addEventListener("click", () => open(Boolean(select.value)));
+    input.addEventListener("blur", close);
+    input.addEventListener("input", function () {
+      if (select.value) {
+        select.value = "";
+        select.dispatchEvent(new Event("change", {bubbles: true}));
+      }
+      input.setCustomValidity(input.value ? "Select a product from the list." : "");
+      open(false);
+    });
+    input.addEventListener("keydown", function (event) {
+      const items = Array.from(menu.querySelectorAll(".combo__option"));
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (menu.hidden) { open(false); return; }
+        activeIndex = event.key === "ArrowDown"
+          ? Math.min(activeIndex + 1, items.length - 1) : Math.max(activeIndex - 1, 0);
+        items.forEach((item, index) => item.classList.toggle("combo__option--active", index === activeIndex));
+        if (items[activeIndex]) items[activeIndex].scrollIntoView({block: "nearest"});
+      } else if (event.key === "Enter" && !menu.hidden && activeIndex >= 0 && items[activeIndex]) {
+        event.preventDefault();
+        items[activeIndex].click();
+      } else if (event.key === "Escape") {
+        close();
+      }
+    });
+    const selected = options.find((option) => option.value === select.value);
+    if (selected) input.value = selected.text;
+  }
+</script>

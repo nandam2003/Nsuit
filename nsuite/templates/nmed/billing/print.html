@@ -54,7 +54,7 @@
     <table>
       <thead><tr><th>MFR</th><th>HSN</th><th>Product Name</th><th>PACK</th><th>BATCH</th><th>EXP</th><th>M.R.P.</th><th>QTY</th><th>Dis Qty</th><th>Unit</th><th>Rate</th><th>Dis%</th><th>AMOUNT</th></tr></thead>
       <tbody>{% for item in invoice.items.all %}
-        <tr><td>{{ item.mfr_code }}</td><td>{{ item.hsn_code }}</td><td>{{ item.product_name }}</td><td>{{ item.pack_display }}</td><td>{{ item.batch_number }}</td><td>{{ item.expiry_date|date:"m/y" }}</td><td>{{ item.mrp }}</td><td>{{ item.qty }}</td><td>{{ item.free_qty }}</td><td>{{ item.billing_unit_label }}</td><td>{{ item.rate }}</td><td>{{ item.discount_pct }}</td><td>{{ item.line_total }}</td></tr>
+        <tr><td>{{ item.mfr_code }}</td><td>{{ item.hsn_code }}</td><td>{{ item.product_name }}</td><td>{{ item.pack_display }}</td><td>{{ item.batch_number }}</td><td>{{ item.expiry_date|date:"d/m/Y" }}</td><td>{{ item.mrp }}</td><td>{{ item.qty }}</td><td>{{ item.free_qty }}</td><td>{{ item.billing_unit_label }}</td><td>{{ item.rate }}</td><td>{{ item.discount_pct }}</td><td>{{ item.line_total }}</td></tr>
       {% endfor %}</tbody>
     </table>
     <div class="totals">

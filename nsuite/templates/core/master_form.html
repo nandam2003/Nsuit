@@ -25,7 +25,7 @@
         {{ field }}
       {% else %}
         <div class="form-group">
-          {{ field.label_tag }}
+          {% if field.name == "product" %}<label for="{{ field.id_for_label }}">Select product</label>{% else %}{{ field.label_tag }}{% endif %}
           {{ field }}
           {% if field.help_text %}<div class="form-hint">{{ field.help_text }}</div>{% endif %}
           {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
@@ -40,6 +40,7 @@
   </form>
 </div>
 
+{% if form.product %}{% include "nmed/product_search_script.html" %}{% endif %}
 <script>
   const productSelect = document.getElementById("id_product");
   const quantityInput = document.getElementById("id_quantity");
@@ -50,6 +51,7 @@
       if (unit && quantityLabel) quantityLabel.textContent = `Quantity (${unit})`;
     });
     productSelect.dispatchEvent(new Event("change"));
+    initProductSearch(productSelect);
   }
 </script>
 {% endblock %}

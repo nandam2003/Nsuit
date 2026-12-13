@@ -18,8 +18,8 @@ class Batch(TenantModel):
 
     Key design decisions:
     - current_qty is in BASE UNITS (tablets/capsules/ml).
-    - expiry_date stores the LAST DAY of the printed MM/YY
-      (e.g. "08/27" → 2027-08-31). Use utils.dates.parse_expiry_str().
+    - expiry_date stores the printed expiry date. If only MM/YY is known,
+      use the last day of that month (e.g. "08/27" → 2027-08-31).
     - quarantine=True blocks the batch from billing regardless of expiry.
     - A DB CheckConstraint (current_qty >= 0) prevents negative stock even
       if application logic has a bug.
@@ -36,7 +36,6 @@ class Batch(TenantModel):
 
     batch_number = models.CharField(max_length=50)
 
-    # Stored as last-day-of-month: parse_expiry_str('08/27') → date(2027, 8, 31)
     expiry_date = models.DateField(db_index=True)
 
     mrp = models.DecimalField(

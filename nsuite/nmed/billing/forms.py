@@ -8,6 +8,8 @@ from django.forms import formset_factory
 from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
 
+from nmed.catalog.models import Product
+from nmed.catalog.widgets import ProductUnitSelect
 from nmed.inventory.models import Batch
 from nmed.parties.models import Party
 
@@ -66,12 +68,7 @@ class SalesEntryForm(forms.Form):
 
 class SellableBatchField(forms.ModelChoiceField):
     def label_from_instance(self, batch):
-        return (
-            f"{batch.product.name} | {batch.batch_number} | "
-            f"Exp {batch.expiry_date:%m/%y} ({batch.expiry_status}) | "
-            f"Stock {batch.current_qty} {batch.product.base_unit_label} | MRP {batch.mrp} | "
-            f"Base sale rate {batch.sale_rate}"
-        )
+        return f"{batch.batch_number} [MRP: ₹{batch.mrp}] (EXP: {batch.expiry_date:%d/%m/%Y})"
 
 
 class BatchSelect(forms.Select):
@@ -79,7 +76,6 @@ class BatchSelect(forms.Select):
         option = super().create_option(name, value, label, selected, index, subindex, attrs)
         batch = getattr(value, "instance", None)
         if batch is not None:
-            option["label"] = f"{label} | Base unit: {batch.product.base_unit_label}"
             option["attrs"].update({
                 "data-base-rate": str(batch.sale_rate),
                 "data-units-per-strip": str(batch.product.units_per_strip),
@@ -87,14 +83,19 @@ class BatchSelect(forms.Select):
                 "data-base-unit": batch.product.base_unit_label,
                 "data-middle-unit": batch.product.middle_pack_label,
                 "data-outer-unit": batch.product.outer_pack_label,
+                "data-product-id": str(batch.product_id),
             })
         return option
 
 
 class SalesLineForm(forms.Form):
+    product = forms.ModelChoiceField(
+        queryset=Product.unscoped_objects.none(), widget=ProductUnitSelect,
+        required=False, label="Select product",
+    )
     batch = SellableBatchField(queryset=Batch.unscoped_objects.none(), widget=BatchSelect)
     unit = forms.ChoiceField(choices=[("", "---------"), *SalesItem.BillingUnit.choices], initial="")
-    quantity = forms.IntegerField(min_value=1, label="Billed quantity")
+    quantity = forms.IntegerField(min_value=1, label="Quantity")
     free_quantity = forms.IntegerField(min_value=0, initial=0, label="Free quantity")
     rate = forms.DecimalField(
         max_digits=10, decimal_places=4, min_value=Decimal("0"),
@@ -106,12 +107,22 @@ class SalesLineForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["product"].queryset = Product.objects.filter(is_active=True).select_related(
+            "manufacturer"
+        ).order_by("name")
         self.fields["batch"].queryset = Batch.objects.filter(
             current_qty__gt=0, quarantine=False, expiry_date__gte=timezone.localdate(),
             product__is_active=True, product__tenant_id=get_current_tenant_id(),
         ).select_related(
             "tenant", "product", "product__manufacturer", "product__hsn"
         ).order_by("expiry_date", "product__name", "batch_number")
+
+    def clean(self):
+        data = super().clean()
+        product, batch = data.get("product"), data.get("batch")
+        if product and batch and batch.product_id != product.pk:
+            self.add_error("batch", "Select a batch for the selected product.")
+        return data
 
 
 SalesLineFormSet = formset_factory(

@@ -28,7 +28,7 @@
       <div>Note No: {{ number }}<br>Date: {{ document_date|date:"d/m/Y" }}<br>Original invoice: {{ reference }}</div>
     </div>
     <table><thead><tr><th>Product</th><th>Batch</th><th>Exp</th><th>Qty</th><th>Free</th><th>Unit</th><th>Taxable</th><th>GST%</th><th>CGST</th><th>SGST</th><th>IGST</th><th>Amount</th></tr></thead>
-      <tbody>{% for line in lines %}<tr><td>{{ line.product }}</td><td>{{ line.batch }}</td><td>{{ line.expiry|date:"m/y" }}</td><td>{{ line.quantity }}</td><td>{{ line.free }}</td><td>{{ line.unit }}</td><td>{{ line.taxable }}</td><td>{{ line.gst }}</td><td>{{ line.cgst }}</td><td>{{ line.sgst }}</td><td>{{ line.igst }}</td><td>{{ line.total }}</td></tr>{% endfor %}</tbody>
+      <tbody>{% for line in lines %}<tr><td>{{ line.product }}</td><td>{{ line.batch }}</td><td>{{ line.expiry|date:"d/m/Y" }}</td><td>{{ line.quantity }}</td><td>{{ line.free }}</td><td>{{ line.unit }}</td><td>{{ line.taxable }}</td><td>{{ line.gst }}</td><td>{{ line.cgst }}</td><td>{{ line.sgst }}</td><td>{{ line.igst }}</td><td>{{ line.total }}</td></tr>{% endfor %}</tbody>
     </table>
     <p>Taxable: {{ taxable }} &nbsp; CGST: {{ cgst }} &nbsp; SGST: {{ sgst }} &nbsp; IGST: {{ igst }}</p>
     <p><strong>NET: {{ total }}</strong></p><p>In Words: {{ amount_words }}</p>

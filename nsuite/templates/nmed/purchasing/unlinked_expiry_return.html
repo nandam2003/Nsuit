@@ -3,7 +3,7 @@
 {% block content %}
 <section class="card">
   <h1>Expiry return without purchase reference</h1>
-  <p>{{ batch.product.name }} | {{ batch.batch_number }} | Expiry {{ batch.expiry_date|date:"m/y" }} | Stock {{ batch.current_qty }} base units</p>
+  <p>{{ batch.product.name }} | {{ batch.batch_number }} | Expiry {{ batch.expiry_date|date:"d/m/Y" }} | Stock {{ batch.current_qty }} base units</p>
   <p>Confirm the supplier, credit rate and GST with the supplier. This return is not linked to an original purchase and must be reviewed by your accountant.</p>
   <form method="post">
     {% csrf_token %}

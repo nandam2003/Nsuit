@@ -197,6 +197,18 @@ class PurchaseViewsTests(TestCase):
         self.assertContains(self.client.get(reverse("purchase_detail", args=[invoice.pk])), "Medicine")
         self.assertEqual(Batch.unscoped_objects.get().current_qty, 110)
 
+    def test_product_and_quantity_fields_on_purchase_entry(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("purchase_create"))
+        line = response.context["formset"].forms[0]
+        self.assertEqual(line.fields["product"].label, "Select product")
+        self.assertEqual(line.fields["quantity"].label, "Quantity")
+        self.assertIn(self.product, line.fields["product"].queryset)
+        response = self.client.post(reverse("purchase_create"), {
+            **self.data, "lines-0-expiry": "2030-08-31",
+        })
+        self.assertEqual(response.status_code, 302)
+
     def test_purchase_requires_at_least_one_item(self):
         self.client.force_login(self.user)
         response = self.client.post(reverse("purchase_create"), {
