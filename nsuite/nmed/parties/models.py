@@ -5,6 +5,7 @@ A single Party model covers all external entities with a party_type discriminato
 This avoids duplicating address/contact fields across multiple models.
 """
 from decimal import Decimal
+
 from django.db import models
 from nsuite_core.models import TenantModel
 
