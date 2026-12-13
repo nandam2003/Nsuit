@@ -107,6 +107,64 @@ class CatalogMasterTests(TestCase):
         )
         self.assertEqual(product.effective_gst_rate, 0)
 
+    def test_product_uses_hsn_rate_when_gst_is_blank(self):
+        hsn = HsnCode.unscoped_objects.create(
+            tenant=self.tenant, code="1234", description="Medicine", gst_rate="12"
+        )
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("product_create"))
+        self.assertFalse(response.context["form"].fields["gst_rate"].required)
+        self.assertContains(response, "Leave blank to use the selected HSN rate.")
+        data = {**self.product_data, "hsn": str(hsn.pk), "gst_rate": ""}
+        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("product_list"))
+        product = Product.unscoped_objects.get(tenant=self.tenant)
+        self.assertEqual(product.gst_rate, Decimal("12"))
+
+        hsn.gst_rate = Decimal("5")
+        hsn.save()
+        product.refresh_from_db()
+        self.assertEqual(product.gst_rate, Decimal("12"))
+        self.assertRedirects(
+            self.client.post(reverse("product_update", args=[product.pk]), data), reverse("product_list")
+        )
+        product.refresh_from_db()
+        self.assertEqual(product.gst_rate, Decimal("5"))
+        hsn.gst_rate = Decimal("0")
+        hsn.save()
+        self.assertRedirects(
+            self.client.post(reverse("product_update", args=[product.pk]), data), reverse("product_list")
+        )
+        product.refresh_from_db()
+        self.assertEqual(product.gst_rate, Decimal("0"))
+
+    def test_product_gst_override_and_missing_rate_validation(self):
+        hsn = HsnCode.unscoped_objects.create(
+            tenant=self.tenant, code="1234", description="Medicine", gst_rate="12"
+        )
+        self.client.force_login(self.admin)
+        data = {**self.product_data, "hsn": str(hsn.pk), "gst_rate": "0"}
+        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("product_list"))
+        product = Product.unscoped_objects.get(tenant=self.tenant)
+        self.assertEqual(product.gst_rate, Decimal("0"))
+        self.assertRedirects(
+            self.client.post(
+                reverse("product_update", args=[product.pk]), {**data, "gst_rate": "18"}
+            ),
+            reverse("product_list"),
+        )
+        product.refresh_from_db()
+        self.assertEqual(product.gst_rate, Decimal("18"))
+
+        for data in [
+            {**self.product_data, "gst_rate": ""},
+            {**self.product_data, "hsn": str(self.other_hsn.pk), "gst_rate": ""},
+            {**self.product_data, "hsn": str(hsn.pk), "gst_rate": "invalid"},
+        ]:
+            response = self.client.post(reverse("product_create"), data)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context["form"].errors)
+        self.assertEqual(Product.unscoped_objects.filter(tenant=self.tenant).count(), 1)
+
     def test_existing_batch_prevents_packaging_unit_changes(self):
         product = Product.unscoped_objects.create(
             tenant=self.tenant, manufacturer=self.manufacturer, name="Medicine", gst_rate="12"

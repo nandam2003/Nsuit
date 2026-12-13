@@ -24,7 +24,7 @@ exists, not on its completeness.
 | Manufacturers | `/catalog/manufacturers/` | Short code printed on bills (e.g. `CIPLA`); admin-only create/edit |
 | Medicines & Products | `/catalog/products/` | 3-level packaging hierarchy (Box → Strip → Tablet/ml), GST rate overrides HSN, min stock threshold for low-stock alerts |
 | Tax Codes (HSN) | `/catalog/hsn/` | HSN code + default GST rate |
-| Customers & Suppliers | `/parties/` | Single `Party` master with a type (Medical Shop / Doctor / Supplier / Both), GSTIN/DL/PAN/Aadhaar fields, credit limit & period |
+| Customers & Suppliers | `/parties/?type=customer`, `/parties/?type=supplier` | Separate filtered lists backed by a single `Party` master with GSTIN/DL/PAN/Aadhaar fields, credit limit & period. Both-type parties appear in both lists; `/parties/` defaults to customers. |
 | Organization Profile | `/agency/` | Tenant (agency) legal identity, GSTIN, invoice numbering prefixes, bank details, invoice footer, logo |
 
 All master lists are tenant-scoped and searchable; writes are admin-only.

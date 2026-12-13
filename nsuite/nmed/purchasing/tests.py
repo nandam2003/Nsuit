@@ -169,7 +169,7 @@ class PurchaseViewsTests(TestCase):
             "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
             "lines-MIN_NUM_FORMS": "1", "lines-MAX_NUM_FORMS": "100",
             "lines-0-product": str(self.product.pk), "lines-0-batch_number": "ABC",
-            "lines-0-expiry": "08/30", "lines-0-mrp": "100", "lines-0-quantity": "10",
+            "lines-0-expiry": "2030-08-31", "lines-0-mrp": "100", "lines-0-quantity": "10",
             "lines-0-free_quantity": "1", "lines-0-unit": "STRIP", "lines-0-purchase_rate": "50",
             "lines-0-sale_rate": "6", "lines-0-discount_pct": "10", "lines-0-gst_rate": "12",
         }
@@ -284,9 +284,9 @@ class PurchaseViewsTests(TestCase):
 
     def test_invalid_line_does_not_post_anything(self):
         self.client.force_login(self.user)
-        response = self.client.post(reverse("purchase_create"), {**self.data, "lines-0-expiry": "13/30"})
+        response = self.client.post(reverse("purchase_create"), {**self.data, "lines-0-expiry": "2030-02-30"})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Enter a valid expiry month and year.")
+        self.assertContains(response, "Enter a valid date.")
         self.assertFalse(PurchaseInvoice.unscoped_objects.exists())
         self.assertFalse(StockMovement.unscoped_objects.exists())
 
