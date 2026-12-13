@@ -48,6 +48,52 @@ class PartyViewsTests(TestCase):
         party.refresh_from_db()
         self.assertEqual(party.name, "Updated")
 
+    def test_customer_and_supplier_lists_filter_search_and_isolate_tenants(self):
+        shop = Party.unscoped_objects.create(tenant=self.tenant, name="Shop", party_type="MEDICAL_SHOP")
+        doctor = Party.unscoped_objects.create(tenant=self.tenant, name="Doctor", party_type="DOCTOR")
+        supplier = Party.unscoped_objects.create(tenant=self.tenant, name="Supplier", party_type="SUPPLIER")
+        both = Party.unscoped_objects.create(tenant=self.tenant, name="Shared", party_type="BOTH")
+        Party.unscoped_objects.create(tenant=self.other, name="Other supplier", party_type="SUPPLIER")
+        self.client.force_login(self.admin)
+
+        customers = self.client.get(reverse("party_list"))
+        self.assertEqual(customers.context["title"], "Customers")
+        self.assertSetEqual(set(customers.context["records"]), {shop, doctor, both})
+        suppliers = self.client.get(reverse("party_list"), {"type": "supplier"})
+        self.assertEqual(suppliers.context["title"], "Suppliers")
+        self.assertSetEqual(set(suppliers.context["records"]), {supplier, both})
+        self.assertContains(suppliers, 'name="type" value="supplier"')
+        self.assertContains(suppliers, 'href="/parties/?type=supplier" class="nav-item active" aria-current="page"')
+        self.assertContains(suppliers, "Parties marked Supplier &amp; Customer appear in both lists.")
+
+        result = self.client.get(reverse("party_list"), {"type": "supplier", "q": "Shared"})
+        self.assertSetEqual(set(result.context["records"]), {both})
+        self.assertContains(result, 'href="?type=supplier"')
+        self.assertContains(result, f'{reverse("party_update", args=[both.pk])}?type=supplier')
+
+    def test_contextual_party_forms_preserve_filter_and_preselect_type(self):
+        self.client.force_login(self.admin)
+        create_url = f'{reverse("party_create")}?type=supplier'
+        supplier_list = f'{reverse("party_list")}?type=supplier'
+        response = self.client.get(create_url)
+        self.assertEqual(response.context["title"], "Add supplier")
+        self.assertEqual(response.context["form"].initial["party_type"], Party.PartyType.SUPPLIER)
+        self.assertContains(response, f'href="{supplier_list}"')
+        invalid = self.client.post(create_url, {**self.data, "name": "", "party_type": "SUPPLIER"})
+        self.assertEqual(invalid.context["title"], "Add supplier")
+        self.assertContains(invalid, f'href="{supplier_list}"')
+        data = {**self.data, "party_type": "SUPPLIER"}
+        self.assertRedirects(self.client.post(create_url, data), supplier_list)
+        party = Party.unscoped_objects.get(tenant=self.tenant)
+
+        update_url = f'{reverse("party_update", args=[party.pk])}?type=supplier'
+        self.assertEqual(self.client.get(update_url).context["title"], "Edit supplier")
+        self.assertRedirects(self.client.post(update_url, data), supplier_list)
+        self.assertRedirects(
+            self.client.post(update_url, {**data, "party_type": "DOCTOR"}),
+            f'{reverse("party_list")}?type=customer',
+        )
+
     def test_readonly_cannot_create_or_edit(self):
         party = Party.unscoped_objects.create(tenant=self.tenant, name="Original", party_type="DOCTOR")
         self.client.force_login(self.reader)

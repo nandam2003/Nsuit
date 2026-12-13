@@ -6,7 +6,7 @@
     <div class="page-header__title">{{ title }}</div>
   </div>
   <div class="page-header__actions">
-    <a href="{{ view.success_url }}" class="btn btn-ghost">Cancel</a>
+    <a href="{{ return_url|default:view.success_url }}" class="btn btn-ghost">Cancel</a>
   </div>
 </div>
 
@@ -35,7 +35,7 @@
 
     <div style="display:flex;gap:.75rem;margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--border-l)">
       <button type="submit" class="btn btn-primary">Save</button>
-      <a href="{{ view.success_url }}" class="btn btn-ghost">Cancel</a>
+      <a href="{{ return_url|default:view.success_url }}" class="btn btn-ghost">Cancel</a>
     </div>
   </form>
 </div>

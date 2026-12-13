@@ -7,9 +7,9 @@
   </div>
   <div class="page-header__actions">
     {% if user.is_admin %}
-    <a href="{% url create_url %}" class="btn btn-primary">
+    <a href="{% url create_url %}{% if party_filter %}?type={{ party_filter }}{% endif %}" class="btn btn-primary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Add
+      Add{% if party_label %} {{ party_label }}{% endif %}
     </a>
     {% endif %}
     <a href="{% url 'dashboard' %}" class="btn btn-ghost">Dashboard</a>
@@ -17,13 +17,15 @@
 </div>
 
 <div class="card">
+  {% if party_filter %}<p class="form-hint">Parties marked Supplier &amp; Customer appear in both lists.</p>{% endif %}
   <form method="get" style="display:flex;align-items:center;gap:.6rem;margin-bottom:1.25rem;flex-wrap:wrap">
+    {% if party_filter %}<input type="hidden" name="type" value="{{ party_filter }}">{% endif %}
     <div class="search-bar" style="max-width:320px;flex:1">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <input id="search" name="q" value="{{ search }}" placeholder="Search {{ title|lower }}…" aria-label="Search">
     </div>
     <button type="submit" class="btn btn-outline btn-sm">Search</button>
-    {% if search %}<a href="?" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
+    {% if search %}<a href="?{% if party_filter %}type={{ party_filter }}{% endif %}" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
   </form>
 
   <div class="table-wrap">
@@ -35,7 +37,7 @@
           <td>{{ record }}</td>
           <td>
             {% if user.is_admin %}
-            <a href="{% url update_url record.pk %}" class="btn btn-ghost btn-xs">Edit</a>
+            <a href="{% url update_url record.pk %}{% if party_filter %}?type={{ party_filter }}{% endif %}" class="btn btn-ghost btn-xs">Edit</a>
             {% endif %}
           </td>
         </tr>

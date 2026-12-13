@@ -69,6 +69,10 @@ class ProductForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["manufacturer"].queryset = Manufacturer.objects.order_by("name")
         self.fields["hsn"].queryset = HsnCode.objects.order_by("code")
+        self.fields["gst_rate"].required = False
+        self.fields["gst_rate"].help_text = (
+            "Leave blank to use the selected HSN rate. The saved rate will not change if the HSN rate changes."
+        )
         current_unit = self.initial.get("base_unit_label") or self.instance.base_unit_label
         choices = self.fields["base_unit_label"].choices
         if current_unit and current_unit not in {value for value, _label in choices}:
@@ -76,12 +80,17 @@ class ProductForm(forms.ModelForm):
 
     def clean_gst_rate(self):
         rate = self.cleaned_data["gst_rate"]
-        if not 0 <= rate <= 100:
+        if rate is not None and not 0 <= rate <= 100:
             raise forms.ValidationError("GST rate must be between 0 and 100.")
         return rate
 
     def clean(self):
         data = super().clean()
+        if "gst_rate" in data and data["gst_rate"] is None:
+            if data.get("hsn"):
+                data["gst_rate"] = data["hsn"].gst_rate
+            else:
+                self.add_error("gst_rate", "Enter a GST rate or select an HSN code.")
         unit_fields = (
             "base_unit_label", "units_per_strip", "middle_pack_label", "strips_per_box", "outer_pack_label"
         )
