@@ -1,0 +1,51 @@
+{% extends "core/base.html" %}
+{% block title %}Inventory | NMed{% endblock %}
+{% block nav_inventory %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Inventory</div>
+    <div class="page-header__sub">Stock by product, in base units</div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.can_post_invoices or user.is_superuser %}
+    <a href="{% url 'purchase_create' %}" class="btn btn-primary btn-sm">Add Stock (Purchase)</a>
+    {% endif %}
+    {% if user.is_admin %}
+    <a href="{% url 'opening_stock' %}" class="btn btn-outline btn-sm">Enter Opening Stock</a>
+    {% endif %}
+    <a href="{% url 'batch_list' %}" class="btn btn-ghost btn-sm">All Batches</a>
+    <a href="{% url 'quarantined_stock_list' %}" class="btn btn-ghost btn-sm">Quarantined Returns</a>
+  </div>
+</div>
+<p class="text-muted">Totals include expired and quarantined batches; they may not be sellable. Returned stock held in quarantine is shown separately.</p>
+<div class="card" style="margin-bottom:1rem">
+  <form method="get" style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+    <div class="search-bar" style="flex:1;max-width:320px">
+      <input name="q" value="{{ request.GET.q }}" placeholder="Search product…" aria-label="Search product">
+    </div>
+    <button type="submit" class="btn btn-outline btn-sm">Search</button>
+    {% if request.GET.q %}<a href="{% url 'inventory_list' %}" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
+  </form>
+</div>
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Product</th><th>Manufacturer</th><th class="col-num">Batches with stock</th><th class="col-num">Total stock</th><th></th></tr></thead>
+      <tbody>
+        {% for product in products %}
+        <tr>
+          <td><a href="{% url 'inventory_product' product.pk %}">{{ product.name }}</a>{% if not product.is_active %} <span class="badge badge-gray">Inactive</span>{% endif %}</td>
+          <td>{{ product.manufacturer.name }}</td>
+          <td class="td-num">{{ product.batch_count }}</td>
+          <td class="td-num">{{ product.total_qty }} <span class="text-muted">{{ product.base_unit_label }}</span></td>
+          <td><a href="{% url 'inventory_product' product.pk %}" class="btn btn-ghost btn-xs">View Batches</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" style="text-align:center;color:var(--text-s);padding:2.5rem">No matching products.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
