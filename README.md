@@ -33,7 +33,8 @@ is shown.
 - **Multi-tenant masters** — Agency (tenant) profile, manufacturers, HSN/GST
   tax codes, a unified customer/supplier/doctor "Party" master, and products
   with a 3-level packaging hierarchy (Box → Strip → Tablet/ml).
-- **Inventory & purchasing** — Batch-level stock with expiry tracking,
+- **Inventory & purchasing** — Product-wise stock totals and batch details,
+  including expired and quarantined batches, with expiry tracking;
   opening stock entry, multi-line purchase entry (tax-inclusive/exclusive
   rates, free units, freight/adjustments), weighted-average cost, and
   supplier ledger postings.

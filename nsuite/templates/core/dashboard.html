@@ -162,9 +162,9 @@
     <div>
       <div style="font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-xs);margin-bottom:.6rem">Stock</div>
       <div style="display:flex;flex-direction:column;gap:.35rem">
-        <a href="{% url 'batch_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
+        <a href="{% url 'inventory_list' %}" class="btn btn-ghost" style="justify-content:flex-start">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v2"/></svg>
-          Stock &amp; Batches
+          Inventory
         </a>
         {% if user.is_admin %}
         <a href="{% url 'opening_stock' %}" class="btn btn-ghost" style="justify-content:flex-start">
