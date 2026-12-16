@@ -13,9 +13,12 @@ class CleanDevDbCommandTests(SimpleTestCase):
             call_command("clean_dev_db", "--yes")
 
     @override_settings(DEBUG=True)
-    def test_refuses_non_postgresql_backend(self):
+    @patch("nsuite_core.management.commands.clean_dev_db.connection")
+    def test_refuses_non_postgresql_backend(self, mock_conn):
+        mock_conn.vendor = "sqlite"
         with self.assertRaisesMessage(CommandError, "only supports PostgreSQL"):
             call_command("clean_dev_db", "--yes")
+        mock_conn.cursor.assert_not_called()
 
     @override_settings(DEBUG=True)
     @patch("nsuite_core.management.commands.clean_dev_db.connection")
