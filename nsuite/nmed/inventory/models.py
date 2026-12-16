@@ -48,18 +48,18 @@ class Batch(TenantModel):
     purchase_rate = models.DecimalField(
         max_digits=10,
         decimal_places=4,
-        help_text="Net purchase rate per base unit (tax-exclusive)",
+        help_text="Net purchase rate per stocked unit (tax-exclusive)",
     )
     sale_rate = models.DecimalField(
         max_digits=10,
         decimal_places=4,
-        help_text="Default PTR/PTS per base unit (tax-exclusive)",
+        help_text="Default PTR/PTS per stocked unit (tax-exclusive)",
     )
 
-    # Stock (in base units)
+    # Stock (in product's stocked unit)
     current_qty = models.IntegerField(
         default=0,
-        help_text="Stock in base units (tablets/capsules/ml). Never negative.",
+        help_text="Stock in product's stocked unit. Never negative.",
     )
 
     # Quarantine
@@ -122,6 +122,13 @@ class Batch(TenantModel):
         """True only if stock > 0, not expired, not quarantined."""
         return self.current_qty > 0 and not self.is_expired and not self.quarantine
 
+    def clean(self):
+        super().clean()
+        if self.product_id and self.product.is_composite:
+            from django.core.exceptions import ValidationError
+
+            raise ValidationError("Batches cannot be created for composite products.")
+
 
 class StockMovement(TenantModel):
     """
@@ -183,10 +190,14 @@ class StockMovement(TenantModel):
 class QuarantinedStock(TenantModel):
     batch = models.ForeignKey(Batch, on_delete=models.PROTECT, related_name="quarantined_returns")
     quantity = models.PositiveIntegerField()
-    source_return_item_id = models.UUIDField(unique=True)
+    source_return_item_id = models.UUIDField(db_index=True)
     released_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name="positive_quarantined_stock"),
+            models.UniqueConstraint(
+                fields=["source_return_item_id", "batch"],
+                name="unique_quarantine_per_return_item_batch",
+            ),
         ]

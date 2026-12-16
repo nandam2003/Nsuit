@@ -26,9 +26,15 @@ class InventoryListView(TenantRequiredMixin, ListView):
 
     def get_queryset(self):
         batches = Q(batches__tenant_id=self.request.user.tenant_id, batches__current_qty__gt=0)
-        queryset = super().get_queryset().select_related("manufacturer").annotate(
-            total_qty=Sum("batches__current_qty", filter=batches, default=0),
-            batch_count=Count("batches", filter=batches),
+        queryset = (
+            super()
+            .get_queryset()
+            .filter(is_composite=False)
+            .select_related("manufacturer")
+            .annotate(
+                total_qty=Sum("batches__current_qty", filter=batches, default=0),
+                batch_count=Count("batches", filter=batches),
+            )
         )
         query = self.request.GET.get("q", "").strip()
         if query:
@@ -121,8 +127,7 @@ class BatchSaleRateView(BillingRequiredMixin, TenantRequiredMixin, FormView):
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs["product"] = self.batch.product
-        kwargs["initial"] = {"unit": "UNIT", "sale_rate": self.batch.sale_rate}
+        kwargs["initial"] = {"sale_rate": self.batch.sale_rate}
         return kwargs
 
     def get_context_data(self, **kwargs):
@@ -133,7 +138,7 @@ class BatchSaleRateView(BillingRequiredMixin, TenantRequiredMixin, FormView):
     def form_valid(self, form):
         try:
             update_batch_sale_rate(
-                batch_id=self.batch.pk, unit=form.cleaned_data["unit"], sale_rate=form.cleaned_data["sale_rate"]
+                batch_id=self.batch.pk, sale_rate=form.cleaned_data["sale_rate"]
             )
         except ValidationError as exc:
             form.add_error(None, exc)

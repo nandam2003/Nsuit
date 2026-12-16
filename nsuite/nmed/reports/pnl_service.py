@@ -2,12 +2,12 @@
 Profit & Loss helpers used by both the dashboard widget and the full P&L report.
 
 Revenue  = finalised sales taxable_amount  - sales return taxable credits
-COGS     = finalised purchase taxable_amount - purchase return taxable credits
-Gross Profit = Revenue - COGS
+Purchases = finalised purchase taxable_amount - purchase return taxable credits
+Difference = Revenue - Purchases
 
 All figures are tax-exclusive (taxable_amount already has discounts removed).
-Freight and adjustments are excluded from COGS so the number reflects
-goods cost only; that keeps it comparable to revenue.
+This is not gross profit: purchases are not the cost of goods sold, and
+inventory changes and operating expenses are not included.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.db.models import Sum
+from django.utils import timezone
 from nsuite_core.utils.money import round2
 
 from nmed.billing.models import SalesInvoice, SalesReturn, SalesReturnItem
@@ -32,19 +33,23 @@ class PnLMonth:
     year: int
     month: int
     revenue: Decimal       # sales taxable - return credits
-    cogs: Decimal          # purchase taxable - return credits
-    gross_profit: Decimal  # revenue - cogs
+    cogs: Decimal          # legacy name: purchases less debit notes, not COGS
+    gross_profit: Decimal  # legacy name: revenue less purchases, not gross profit
     sales_net: Decimal     # net_amount of sales invoices (for reference)
     purchase_net: Decimal  # net_amount of purchase invoices (for reference)
+    sales_taxable: Decimal = Decimal("0")
+    sales_returns: Decimal = Decimal("0")
+    purchase_taxable: Decimal = Decimal("0")
+    purchase_returns: Decimal = Decimal("0")
 
     @property
     def label(self) -> str:
         return f"{calendar.month_abbr[self.month]} {self.year}"
 
     @property
-    def profit_pct(self) -> Decimal:
-        if self.revenue == 0:
-            return _zero()
+    def profit_pct(self) -> Decimal | None:
+        if self.revenue <= 0:
+            return None
         return (self.gross_profit / self.revenue * 100).quantize(Decimal("0.01"))
 
 
@@ -62,6 +67,7 @@ def pnl_for_range(tenant_id, start: date, end: date) -> PnLMonth:
     # Sales return credits (use line-level taxable_value so we match what was billed)
     return_credits_agg = SalesReturnItem.objects.filter(
         tenant_id=tenant_id,
+        return_invoice__tenant_id=tenant_id,
         return_invoice__status=SalesReturn.Status.FINAL,
         return_invoice__credit_note_date__range=(start, end),
     ).aggregate(taxable=Sum("taxable_value"))
@@ -69,7 +75,7 @@ def pnl_for_range(tenant_id, start: date, end: date) -> PnLMonth:
 
     revenue = round2(sales_taxable - return_credits)
 
-    # Purchase COGS
+    # Purchases are not necessarily the cost of the goods sold in this period.
     purchase_agg = PurchaseInvoice.objects.filter(
         tenant_id=tenant_id,
         status=PurchaseInvoice.Status.FINAL,
@@ -81,6 +87,7 @@ def pnl_for_range(tenant_id, start: date, end: date) -> PnLMonth:
     # Purchase return deductions
     pur_return_agg = PurchaseReturnItem.objects.filter(
         tenant_id=tenant_id,
+        return_invoice__tenant_id=tenant_id,
         return_invoice__status=PurchaseReturn.Status.FINAL,
         return_invoice__debit_note_date__range=(start, end),
     ).aggregate(taxable=Sum("taxable_value"))
@@ -96,21 +103,30 @@ def pnl_for_range(tenant_id, start: date, end: date) -> PnLMonth:
         gross_profit=round2(revenue - cogs),
         sales_net=round2(sales_net),
         purchase_net=purchase_net,
+        sales_taxable=round2(sales_taxable),
+        sales_returns=round2(return_credits),
+        purchase_taxable=round2(purchase_taxable),
+        purchase_returns=round2(pur_return_credits),
     )
+
+
+def pnl_by_month(tenant_id, start: date, end: date) -> list[PnLMonth]:
+    """Split an inclusive date range into clipped calendar months."""
+    result = []
+    current = start
+    while current <= end:
+        last_day = calendar.monthrange(current.year, current.month)[1]
+        month_end = min(end, date(current.year, current.month, last_day))
+        result.append(pnl_for_range(tenant_id, current, month_end))
+        if month_end == end:
+            break
+        current = date(current.year + (current.month == 12), current.month % 12 + 1, 1)
+    return result
 
 
 def monthly_pnl(tenant_id, months: int = 12) -> list[PnLMonth]:
     """Return P&L data for the last `months` calendar months (oldest first)."""
-    today = date.today()
-    result: list[PnLMonth] = []
-    for i in range(months - 1, -1, -1):
-        # Walk backwards from current month
-        month_num = today.month - i
-        year = today.year
-        while month_num <= 0:
-            month_num += 12
-            year -= 1
-        days_in = calendar.monthrange(year, month_num)[1]
-        m = pnl_for_range(tenant_id, date(year, month_num, 1), date(year, month_num, days_in))
-        result.append(m)
-    return result
+    today = timezone.localdate()
+    month_index = today.year * 12 + today.month - 1 - (months - 1)
+    start = date(month_index // 12, month_index % 12 + 1, 1)
+    return pnl_by_month(tenant_id, start, today)

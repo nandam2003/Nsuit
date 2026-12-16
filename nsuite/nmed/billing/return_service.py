@@ -19,7 +19,7 @@ from nmed.ledger.services import post_party_entry
 from nmed.parties.models import Party
 from nmed.tenants.models import InvoiceSequence, Tenant
 
-from .models import SalesInvoice, SalesItem, SalesReturn, SalesReturnItem
+from .models import SalesInvoice, SalesItem, SalesItemConsumption, SalesReturn, SalesReturnItem
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,11 @@ def post_sales_return(
     }
     if len(items) != len(ids):
         raise ValidationError("One or more items do not belong to the original invoice.")
-    batch_ids = {item.batch_id for item in items.values()}
+    batch_ids = {item.batch_id for item in items.values() if item.batch_id is not None}
+    consumptions_by_item = {}
+    for cons in SalesItemConsumption.objects.filter(sales_item_id__in=ids).order_by("pk"):
+        consumptions_by_item.setdefault(cons.sales_item_id, []).append(cons)
+        batch_ids.add(cons.batch_id)
     batches = {
         batch.pk: batch
         for batch in Batch.objects.select_for_update().filter(pk__in=batch_ids).order_by("pk")
@@ -69,7 +73,6 @@ def post_sales_return(
     prepared = []
     for line in lines:
         item = items[line.original_item_id]
-        batch = batches[item.batch_id]
         if (
             isinstance(line.quantity, bool) or not isinstance(line.quantity, int) or line.quantity < 0
             or isinstance(line.free_quantity, bool) or not isinstance(line.free_quantity, int)
@@ -77,9 +80,9 @@ def post_sales_return(
             or not isinstance(line.quarantine, bool)
         ):
             raise ValidationError("Return quantities must be non-negative integers and not both zero.")
-        if item.qty <= 0 or item.qty_in_base_units % item.qty:
+        if item.qty <= 0 or item.unpacked_qty % item.qty:
             raise ValidationError("The original billed unit conversion is invalid.")
-        if item.free_qty and item.free_qty_in_base_units % item.free_qty:
+        if item.free_qty and item.unpacked_free_qty % item.free_qty:
             raise ValidationError("The original free unit conversion is invalid.")
         prior = SalesReturnItem.objects.filter(
             original_item=item, return_invoice__status=SalesReturn.Status.FINAL
@@ -92,12 +95,31 @@ def post_sales_return(
         total_free = (prior["free"] or 0) + line.free_quantity
         if total_qty > item.qty or total_free > item.free_qty:
             raise ValidationError("Return quantity cannot exceed the original billed or free quantity.")
-        if not line.quarantine and (batch.quarantine or batch.expiry_date < timezone.localdate()):
-            raise ValidationError("Expired or quarantined stock must be returned to quarantine.")
-        qty_base = line.quantity * (item.qty_in_base_units // item.qty)
-        free_base = line.free_quantity * (item.free_qty_in_base_units // item.free_qty) if item.free_qty else 0
-        if qty_base + free_base <= 0:
-            raise ValidationError("The original item has an invalid base-unit quantity.")
+
+        unpacked_qty = line.quantity * (item.unpacked_qty // item.qty)
+        unpacked_free = line.free_quantity * (item.unpacked_free_qty // item.free_qty) if item.free_qty else 0
+
+        restore_batches: list[tuple[Batch, int]] = []
+        if item.batch_id is not None:
+            batch = batches[item.batch_id]
+            if not line.quarantine and (batch.quarantine or batch.expiry_date < timezone.localdate()):
+                raise ValidationError("Expired or quarantined stock must be returned to quarantine.")
+            restore_batches.append((batch, unpacked_qty + unpacked_free))
+        else:
+            item_cons = consumptions_by_item.get(item.pk, [])
+            if not item_cons:
+                raise ValidationError("Original batch consumption details are missing for this kit.")
+            total_sold_packs = item.qty + item.free_qty
+            total_ret_packs = line.quantity + line.free_quantity
+            # Proportional integer allocation per consumed batch
+            for cons in item_cons:
+                batch = batches[cons.batch_id]
+                if not line.quarantine and (batch.quarantine or batch.expiry_date < timezone.localdate()):
+                    raise ValidationError("Expired or quarantined stock must be returned to quarantine.")
+                qty_back = (cons.qty_deducted * total_ret_packs) // total_sold_packs
+                if qty_back > 0:
+                    restore_batches.append((batch, qty_back))
+
         amounts = {}
         for field in ("taxable", "cgst", "sgst", "igst"):
             original = getattr(item, "taxable_value" if field == "taxable" else f"{field}_amount")
@@ -106,7 +128,7 @@ def post_sales_return(
             )
             if amounts[field] < 0:
                 raise ValidationError("Previous returns exceed the original invoice amounts.")
-        prepared.append((line, item, batch, qty_base, free_base, amounts))
+        prepared.append((line, item, restore_batches, unpacked_qty, unpacked_free, amounts))
 
     year = financial_year_for(return_date)
     sequence, _ = InvoiceSequence.objects.get_or_create(
@@ -135,37 +157,37 @@ def post_sales_return(
     )
     credit_note.full_clean()
     credit_note.save()
-    for line, item, batch, qty_base, free_base, amounts in prepared:
+    for line, item, restore_batches, unpacked_qty, unpacked_free, amounts in prepared:
         returned = SalesReturnItem(
-            tenant=tenant, return_invoice=credit_note, original_item=item, batch=batch,
+            tenant=tenant, return_invoice=credit_note, original_item=item, batch=item.batch,
             product_name=item.product_name, batch_number=item.batch_number, expiry_date=item.expiry_date,
-            billing_unit=item.billing_unit, qty_returned=line.quantity, qty_returned_base_units=qty_base,
-            free_qty_returned=line.free_quantity, free_qty_returned_base_units=free_base,
+            unit_label=item.unit_label, qty_returned=line.quantity, unpacked_qty_returned=unpacked_qty,
+            free_qty_returned=line.free_quantity, unpacked_free_qty_returned=unpacked_free,
             rate=item.rate, taxable_value=amounts["taxable"], gst_rate=item.gst_rate,
             cgst_amount=amounts["cgst"], sgst_amount=amounts["sgst"], igst_amount=amounts["igst"],
             line_total=sum(amounts.values(), Decimal("0")), quarantine_on_return=line.quarantine,
         )
         returned.full_clean()
         returned.save()
-        qty = qty_base + free_base
-        if line.quarantine:
-            quarantine = QuarantinedStock(
-                tenant=tenant, batch=batch, quantity=qty, source_return_item_id=returned.pk,
+        for batch, qty in restore_batches:
+            if line.quarantine:
+                quarantine = QuarantinedStock(
+                    tenant=tenant, batch=batch, quantity=qty, source_return_item_id=returned.pk,
+                )
+                quarantine.full_clean()
+                quarantine.save()
+                delta = 0
+                notes = f"{qty} units held in quarantine"
+            else:
+                batch.current_qty += qty
+                batch.save(update_fields=["current_qty", "updated_at"])
+                delta = qty
+                notes = ""
+            StockMovement.objects.create(
+                tenant=tenant, batch=batch, movement_type=StockMovement.MovementType.SALE_RETURN,
+                qty_change=delta, reference_id=credit_note.pk, reference_type="SalesReturn",
+                reference_number=credit_note.credit_note_number, notes=notes,
             )
-            quarantine.full_clean()
-            quarantine.save()
-            delta = 0
-            notes = f"{qty} base units held in quarantine"
-        else:
-            batch.current_qty += qty
-            batch.save(update_fields=["current_qty", "updated_at"])
-            delta = qty
-            notes = ""
-        StockMovement.objects.create(
-            tenant=tenant, batch=batch, movement_type=StockMovement.MovementType.SALE_RETURN,
-            qty_change=delta, reference_id=credit_note.pk, reference_type="SalesReturn",
-            reference_number=credit_note.credit_note_number, notes=notes,
-        )
     credit_note.status = SalesReturn.Status.FINAL
     credit_note.save(update_fields=["status", "updated_at"])
     if net:

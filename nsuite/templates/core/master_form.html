@@ -47,7 +47,7 @@
   if (productSelect && quantityInput) {
     const quantityLabel = document.querySelector(`label[for="${quantityInput.id}"]`);
     productSelect.addEventListener("change", function () {
-      const unit = productSelect.selectedOptions[0] && productSelect.selectedOptions[0].dataset.baseUnit;
+      const unit = productSelect.selectedOptions[0] && productSelect.selectedOptions[0].dataset.unitLabel;
       if (unit && quantityLabel) quantityLabel.textContent = `Quantity (${unit})`;
     });
     productSelect.dispatchEvent(new Event("change"));

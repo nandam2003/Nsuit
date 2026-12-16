@@ -80,7 +80,7 @@ class FinalizedDocumentGuardTests(TestCase):
             supplier_invoice_date=date(2026, 11, 28), invoice_type="TAX_INVOICE", payment_mode="CREDIT",
             lines=[PurchaseLine(
                 product_id=self.batch.product_id, batch_number="PUR", expiry_date=date(2030, 8, 31),
-                mrp=Decimal("100"), quantity=1, free_quantity=0, unit="UNIT", rate=Decimal("100"),
+                mrp=Decimal("100"), quantity=1, free_quantity=0, rate=Decimal("100"),
                 sale_rate=Decimal("120"), discount_pct=Decimal("0"), gst_rate=Decimal("12"),
             )],
         )

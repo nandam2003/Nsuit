@@ -30,12 +30,12 @@ def purchase_fixtures():
     manufacturer = Manufacturer.unscoped_objects.create(tenant=tenant, name="Brand", short_code="BR")
     product = Product.unscoped_objects.create(
         tenant=tenant, name="Medicine", manufacturer=manufacturer, gst_rate=Decimal("12"),
-        units_per_strip=10, strips_per_box=1,
+        unit_label="Strip",
     )
     line = PurchaseLine(
         product_id=product.pk, batch_number="ABC", expiry_date=date(2030, 8, 31),
-        mrp=Decimal("100"), quantity=10, free_quantity=1, unit="STRIP",
-        rate=Decimal("50"), sale_rate=Decimal("6"), discount_pct=Decimal("10"),
+        mrp=Decimal("100"), quantity=10, free_quantity=1,
+        rate=Decimal("50"), sale_rate=Decimal("60"), discount_pct=Decimal("10"),
         gst_rate=Decimal("12"),
     )
     return tenant, supplier, product, line
@@ -63,10 +63,10 @@ class PurchaseServiceTests(TestCase):
         self.assertEqual((invoice.gross_amount, invoice.total_discount, invoice.net_amount),
                          (Decimal("500"), Decimal("50"), Decimal("504")))
         self.assertEqual((invoice.cgst_amount, invoice.sgst_amount), (Decimal("27"), Decimal("27")))
-        self.assertEqual((batch.current_qty, batch.purchase_rate), (110, Decimal("4.0909")))
-        self.assertEqual((item.qty_in_base_units, item.free_qty_in_base_units), (100, 10))
+        self.assertEqual((batch.current_qty, batch.purchase_rate), (11, Decimal("40.9091")))
+        self.assertEqual((item.unpacked_qty, item.unpacked_free_qty), (10, 1))
         self.assertEqual((item.product_name, item.mfr_code), ("Medicine", "BR"))
-        self.assertEqual(StockMovement.objects.get().qty_change, 110)
+        self.assertEqual(StockMovement.objects.get().qty_change, 11)
         ledger = PartyLedgerEntry.objects.get()
         self.assertEqual((ledger.debit, ledger.credit, ledger.running_balance),
                          (Decimal("0"), Decimal("504"), Decimal("-504")))
@@ -82,8 +82,8 @@ class PurchaseServiceTests(TestCase):
             "lines": [replace(self.line, rate=Decimal("40"), discount_pct=Decimal("0"))],
         })
         batch = Batch.objects.get()
-        self.assertEqual(batch.current_qty, 220)
-        self.assertEqual(batch.purchase_rate, Decimal("3.8636"))
+        self.assertEqual(batch.current_qty, 22)
+        self.assertEqual(batch.purchase_rate, Decimal("38.6364"))
         self.assertEqual(invoice.net_amount, Decimal("448"))
         self.assertEqual(list(PartyLedgerEntry.objects.values_list("running_balance", flat=True)),
                          [Decimal("-504"), Decimal("-952"), Decimal("-504")])
@@ -92,7 +92,7 @@ class PurchaseServiceTests(TestCase):
         invoice = receive_purchase(**{
             **self.data, "rate_inclusive": True,
             "lines": [replace(
-                self.line, quantity=1, free_quantity=0, unit="UNIT",
+                self.line, quantity=1, free_quantity=0,
                 rate=Decimal("112"), discount_pct=Decimal("0"),
             )],
         })
@@ -113,36 +113,45 @@ class PurchaseServiceTests(TestCase):
         self.assertEqual(Batch.objects.count(), 2)
         self.assertEqual(StockMovement.objects.count(), 2)
 
-    def test_selected_units_normalize_prices_and_match_existing_batch(self):
-        self.product.strips_per_box = 5
-        self.product.save(update_fields=["strips_per_box"])
-        lines = [
-            replace(self.line, unit="BOX", mrp=Decimal("500"), sale_rate=Decimal("300"), quantity=1, free_quantity=0),
-            replace(self.line, unit="STRIP", mrp=Decimal("100"), sale_rate=Decimal("60"), quantity=1, free_quantity=0),
-            replace(self.line, unit="UNIT", mrp=Decimal("10"), sale_rate=Decimal("6"), quantity=1, free_quantity=0),
-        ]
-        invoice = receive_purchase(**{**self.data, "lines": lines})
-        batch = Batch.objects.get()
-        self.assertEqual((batch.mrp, batch.sale_rate, batch.current_qty), (Decimal("100"), Decimal("6"), 61))
-        self.assertEqual(invoice.items.filter(batch=batch).count(), 3)
+    def test_composite_pack_unpacks_on_receipt_into_component_batch(self):
+        from nmed.catalog.models import ProductComponent
 
-    def test_price_conversion_precision_and_unrepresentable_amounts(self):
-        self.product.strips_per_box = 3
-        self.product.save(update_fields=["strips_per_box"])
-        line = replace(self.line, unit="BOX", mrp=Decimal("300"), sale_rate=Decimal("1"))
-        receive_purchase(**{**self.data, "lines": [line]})
-        self.assertEqual(Batch.objects.get().sale_rate, Decimal("0.0333"))
-        for changes, error in (
-            ({"mrp": Decimal("100")}, "MRP must convert exactly"),
-            ({"sale_rate": Decimal("0.0001")}, "Sale rate is too small"),
-        ):
-            with self.subTest(changes=changes):
-                with self.assertRaisesMessage(ValidationError, error):
-                    receive_purchase(**{
-                        **self.data, "supplier_invoice_no": "SUP-2",
-                        "lines": [replace(line, **changes)],
-                    })
-        self.assertEqual(PurchaseInvoice.objects.count(), 1)
+        box = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Medicine Box", manufacturer=self.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Box", is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=box, component=self.product, quantity=10,
+        )
+        box_line = PurchaseLine(
+            product_id=box.pk, batch_number="ABC", expiry_date=date(2030, 8, 31),
+            mrp=Decimal("1000"), quantity=2, free_quantity=0,
+            rate=Decimal("500"), sale_rate=Decimal("600"), discount_pct=Decimal("0"),
+            gst_rate=Decimal("12"),
+        )
+        invoice = receive_purchase(**{**self.data, "lines": [box_line]})
+        batch = Batch.objects.get()
+        self.assertEqual(batch.product_id, self.product.pk)
+        self.assertEqual((batch.mrp, batch.sale_rate, batch.current_qty), (Decimal("100"), Decimal("60"), 20))
+        self.assertEqual(batch.purchase_rate, Decimal("50"))
+        item = invoice.items.get()
+        self.assertEqual((item.qty, item.unpacked_qty), (2, 20))
+
+    def test_multi_component_composite_cannot_be_purchased_directly(self):
+        from nmed.catalog.models import ProductComponent
+
+        other_std = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Other Item", manufacturer=self.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Bottle",
+        )
+        kit = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Combo Kit", manufacturer=self.product.manufacturer,
+            gst_rate=Decimal("12"), is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(tenant=self.tenant, parent=kit, component=self.product, quantity=2)
+        ProductComponent.unscoped_objects.create(tenant=self.tenant, parent=kit, component=other_std, quantity=1)
+        with self.assertRaisesMessage(ValidationError, "only single-component packs can be purchased directly"):
+            receive_purchase(**{**self.data, "lines": [replace(self.line, product_id=kit.pk)]})
 
     def test_conflicting_expiry_rolls_back_invoice_sequence_stock_and_ledger(self):
         receive_purchase(**self.data)
@@ -153,7 +162,7 @@ class PurchaseServiceTests(TestCase):
             })
         self.assertEqual(PurchaseInvoice.objects.count(), 1)
         self.assertEqual(InvoiceSequence.objects.get().last_number, 1)
-        self.assertEqual(Batch.objects.get().current_qty, 110)
+        self.assertEqual(Batch.objects.get().current_qty, 11)
         self.assertEqual(PartyLedgerEntry.objects.count(), 1)
 
     def test_invalid_expiry_date_is_rejected(self):
@@ -206,8 +215,8 @@ class PurchaseViewsTests(TestCase):
             "lines-MIN_NUM_FORMS": "1", "lines-MAX_NUM_FORMS": "100",
             "lines-0-product": str(self.product.pk), "lines-0-batch_number": "ABC",
             "lines-0-expiry": "2030-08-31", "lines-0-mrp": "100", "lines-0-quantity": "10",
-            "lines-0-free_quantity": "1", "lines-0-unit": "STRIP", "lines-0-purchase_rate": "50",
-            "lines-0-sale_rate": "6", "lines-0-discount_pct": "10", "lines-0-gst_rate": "12",
+            "lines-0-free_quantity": "1", "lines-0-purchase_rate": "50",
+            "lines-0-sale_rate": "60", "lines-0-discount_pct": "10", "lines-0-gst_rate": "12",
         }
 
     def tearDown(self):
@@ -220,7 +229,7 @@ class PurchaseViewsTests(TestCase):
         self.assertEqual(response.context["formset"].total_form_count(), 1)
         self.assertContains(response, "Remove item")
         self.assertContains(response, "At least one item is required.")
-        self.assertContains(response, 'data-base-unit="Tablet"')
+        self.assertContains(response, 'data-unit-label="Strip"')
         discount = response.context["formset"].forms[0]["discount_pct"]
         self.assertFalse(discount.field.required)
         self.assertNotIn("required", str(discount))
@@ -231,7 +240,7 @@ class PurchaseViewsTests(TestCase):
         invoice = PurchaseInvoice.unscoped_objects.get()
         self.assertRedirects(response, reverse("purchase_detail", args=[invoice.pk]))
         self.assertContains(self.client.get(reverse("purchase_detail", args=[invoice.pk])), "Medicine")
-        self.assertEqual(Batch.unscoped_objects.get().current_qty, 110)
+        self.assertEqual(Batch.unscoped_objects.get().current_qty, 11)
 
     def test_product_and_quantity_fields_on_purchase_entry(self):
         self.client.force_login(self.user)
@@ -258,29 +267,17 @@ class PurchaseViewsTests(TestCase):
         self.assertContains(self.client.get(reverse("batch_list")), "15/08/2030")
         self.assertContains(self.client.get(reverse("sales_create")), "15/08/2030")
 
-    def test_purchase_prices_follow_selected_unit_in_sales(self):
-        self.product.strips_per_box = 5
-        self.product.save(update_fields=["strips_per_box"])
+    def test_purchase_prices_follow_through_to_sales(self):
         self.client.force_login(self.user)
         response = self.client.post(reverse("purchase_create"), {
-            **self.data, "lines-0-unit": "BOX", "lines-0-mrp": "500", "lines-0-sale_rate": "300",
+            **self.data, "lines-0-mrp": "100", "lines-0-sale_rate": "60",
         })
         self.assertEqual(response.status_code, 302)
         batch = Batch.unscoped_objects.get()
-        self.assertEqual((batch.mrp, batch.sale_rate), (Decimal("100"), Decimal("6")))
+        self.assertEqual((batch.mrp, batch.sale_rate), (Decimal("100"), Decimal("60")))
         sales_form = self.client.get(reverse("sales_create"))
-        self.assertContains(sales_form, 'data-base-rate="6.0000"')
+        self.assertContains(sales_form, 'data-sale-rate="60.0000"')
         self.assertContains(sales_form, "MRP: ₹100.00")
-
-    def test_purchase_shows_unrepresentable_mrp_error(self):
-        self.product.strips_per_box = 3
-        self.product.save(update_fields=["strips_per_box"])
-        self.client.force_login(self.user)
-        response = self.client.post(reverse("purchase_create"), {
-            **self.data, "lines-0-unit": "BOX", "lines-0-mrp": "100",
-        })
-        self.assertContains(response, "MRP must convert exactly to two decimal places per middle pack.")
-        self.assertFalse(PurchaseInvoice.unscoped_objects.exists())
 
     def test_purchase_requires_at_least_one_item(self):
         self.client.force_login(self.user)
@@ -330,13 +327,11 @@ class PurchaseViewsTests(TestCase):
         item = PurchaseItem.unscoped_objects.get(invoice=invoice)
         self.assertEqual(item.gst_rate, Decimal("5"))
 
-    def test_purchase_displays_configured_base_unit(self):
-        self.product.base_unit_label = "Capsule"
-        self.product.save(update_fields=["base_unit_label"])
+    def test_purchase_displays_configured_unit_label(self):
+        self.product.unit_label = "Capsule"
+        self.product.save(update_fields=["unit_label"])
         self.client.force_login(self.user)
-        response = self.client.post(reverse("purchase_create"), {
-            **self.data, "lines-0-unit": "UNIT",
-        })
+        response = self.client.post(reverse("purchase_create"), self.data)
         invoice = PurchaseInvoice.unscoped_objects.get()
         self.assertRedirects(response, reverse("purchase_detail", args=[invoice.pk]))
         item = PurchaseItem.unscoped_objects.get(invoice=invoice)
@@ -370,7 +365,7 @@ class PurchaseViewsTests(TestCase):
             data.update({
                 f"lines-{index}-product": "", f"lines-{index}-batch_number": "", f"lines-{index}-expiry": "",
                 f"lines-{index}-mrp": "", f"lines-{index}-purchase_rate": "", f"lines-{index}-sale_rate": "",
-                f"lines-{index}-quantity": "", f"lines-{index}-free_quantity": "0", f"lines-{index}-unit": "",
+                f"lines-{index}-quantity": "", f"lines-{index}-free_quantity": "0",
                 f"lines-{index}-discount_pct": "0", f"lines-{index}-gst_rate": "",
             })
         response = self.client.post(reverse("purchase_create"), data)
@@ -380,7 +375,7 @@ class PurchaseViewsTests(TestCase):
     def test_inclusive_rate_selected_in_web_form(self):
         self.client.force_login(self.user)
         response = self.client.post(reverse("purchase_create"), {
-            **self.data, "rate_inclusive": "on", "lines-0-unit": "UNIT", "lines-0-quantity": "1",
+            **self.data, "rate_inclusive": "on", "lines-0-quantity": "1",
             "lines-0-free_quantity": "0", "lines-0-purchase_rate": "112", "lines-0-discount_pct": "0",
         })
         invoice = PurchaseInvoice.unscoped_objects.get()
@@ -411,5 +406,5 @@ class PurchaseConcurrencyTests(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             numbers = list(executor.map(receive, ["A", "B"]))
         self.assertEqual(set(numbers), {"PUR-2026-27-0001", "PUR-2026-27-0002"})
-        self.assertEqual(Batch.unscoped_objects.get().current_qty, 220)
+        self.assertEqual(Batch.unscoped_objects.get().current_qty, 22)
         self.assertEqual(StockMovement.unscoped_objects.count(), 2)

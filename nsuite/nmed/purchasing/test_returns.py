@@ -53,7 +53,7 @@ class PurchaseReturnTests(TestCase):
         })
         self.assertEqual(first.net_amount + second.net_amount, self.invoice.net_amount)
         self.assertEqual(Batch.objects.get().current_qty, 0)
-        self.assertEqual(list(StockMovement.objects.values_list("qty_change", flat=True)), [110, -30, -80])
+        self.assertEqual(list(StockMovement.objects.values_list("qty_change", flat=True)), [11, -3, -8])
         self.assertEqual(PartyLedgerEntry.objects.last().running_balance, Decimal("0"))
 
     def test_excess_return_and_replay_are_rejected(self):
@@ -64,12 +64,12 @@ class PurchaseReturnTests(TestCase):
             post_purchase_return(**{
                 **self.data, "submission_key": uuid4(), "lines": [PurchaseReturnLine(self.item.pk, 8, 0)],
             })
-        self.assertEqual(Batch.objects.get().current_qty, 80)
+        self.assertEqual(Batch.objects.get().current_qty, 8)
         self.assertEqual(PurchaseReturn.objects.count(), 1)
 
     def test_insufficient_stock_rolls_back(self):
         batch = Batch.objects.get()
-        batch.current_qty = 20
+        batch.current_qty = 2
         batch.save()
         with self.assertRaisesMessage(ValidationError, "Insufficient stock"):
             post_purchase_return(**self.data)
@@ -111,7 +111,7 @@ class PurchaseReturnViewsTests(TestCase):
         note = PurchaseReturn.unscoped_objects.get()
         self.assertRedirects(response, reverse("purchase_return_detail", args=[note.pk]))
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 80)
+        self.assertEqual(self.batch.current_qty, 8)
 
     def test_readonly_and_cross_tenant_are_rejected(self):
         self.client.force_login(self.reader)
@@ -192,4 +192,4 @@ class PurchaseReturnConcurrencyTests(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(lambda _: return_item(), range(2)))
         self.assertCountEqual(results, ["posted", "rejected"])
-        self.assertEqual(Batch.unscoped_objects.get().current_qty, 40)
+        self.assertEqual(Batch.unscoped_objects.get().current_qty, 4)

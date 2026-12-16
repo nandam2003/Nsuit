@@ -1,0 +1,9 @@
+<option value="3m"{% if period == "3m" %} selected{% endif %}>Last 3 months</option>
+<option value="6m"{% if period == "6m" %} selected{% endif %}>Last 6 months</option>
+<option value="12m"{% if period == "12m" %} selected{% endif %}>Last 12 months</option>
+<option value="fy"{% if period == "fy" %} selected{% endif %}>Current financial year to date</option>
+<option value="q1"{% if period == "q1" %} selected{% endif %}>Q1 · Apr–Jun</option>
+<option value="q2"{% if period == "q2" %} selected{% endif %}>Q2 · Jul–Sep</option>
+<option value="q3"{% if period == "q3" %} selected{% endif %}>Q3 · Oct–Dec</option>
+<option value="q4"{% if period == "q4" %} selected{% endif %}>Q4 · Jan–Mar</option>
+{% if include_custom %}<option value="custom"{% if period == "custom" %} selected{% endif %}>Custom dates</option>{% endif %}

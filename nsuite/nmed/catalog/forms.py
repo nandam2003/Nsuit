@@ -1,8 +1,9 @@
 from django import forms
+from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from nmed.inventory.models import Batch
 
-from .models import HsnCode, Manufacturer, Product
+from .models import HsnCode, Manufacturer, Product, ProductComponent
 
 
 class ManufacturerForm(forms.ModelForm):
@@ -42,27 +43,20 @@ class HsnCodeForm(forms.ModelForm):
 class ProductForm(forms.ModelForm):
     manufacturer = forms.ModelChoiceField(queryset=Manufacturer.unscoped_objects.none())
     hsn = forms.ModelChoiceField(queryset=HsnCode.unscoped_objects.none(), required=False)
-    base_unit_label = forms.ChoiceField(
-        choices=[
-            ("Tablet", "Tablet"),
-            ("Capsule", "Capsule"),
-            ("ml", "ml"),
-            ("g", "g"),
-            ("Ampoule", "Ampoule"),
-            ("Vial", "Vial"),
-            ("Bottle", "Bottle"),
-            ("Sachet", "Sachet"),
-            ("Piece", "Piece"),
-        ],
-        label="Base unit",
-    )
 
     class Meta:
         model = Product
         fields = [
-            "name", "manufacturer", "hsn", "gst_rate", "schedule_type", "base_unit_label",
-            "units_per_strip", "middle_pack_label", "strips_per_box", "outer_pack_label",
-            "pack_display", "min_stock_level", "is_active",
+            "name",
+            "manufacturer",
+            "hsn",
+            "gst_rate",
+            "schedule_type",
+            "unit_label",
+            "pack_display",
+            "is_composite",
+            "min_stock_level",
+            "is_active",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -73,10 +67,8 @@ class ProductForm(forms.ModelForm):
         self.fields["gst_rate"].help_text = (
             "Leave blank to use the selected HSN rate. The saved rate will not change if the HSN rate changes."
         )
-        current_unit = self.initial.get("base_unit_label") or self.instance.base_unit_label
-        choices = self.fields["base_unit_label"].choices
-        if current_unit and current_unit not in {value for value, _label in choices}:
-            self.fields["base_unit_label"].choices = [*choices, (current_unit, current_unit)]
+        self.fields["unit_label"].required = False
+        self.fields["unit_label"].widget.attrs["placeholder"] = "e.g., Strip, Tablet, Bottle, Box"
 
     def clean_gst_rate(self):
         rate = self.cleaned_data["gst_rate"]
@@ -91,14 +83,68 @@ class ProductForm(forms.ModelForm):
                 data["gst_rate"] = data["hsn"].gst_rate
             else:
                 self.add_error("gst_rate", "Enter a GST rate or select an HSN code.")
-        unit_fields = (
-            "base_unit_label", "units_per_strip", "middle_pack_label", "strips_per_box", "outer_pack_label"
-        )
-        changed = [
-            field for field in unit_fields
-            if field in data and data[field] != getattr(self.instance, field)
-        ]
-        if not self.instance._state.adding and changed and Batch.objects.filter(product_id=self.instance.pk).exists():
-            for field in changed:
-                self.add_error(field, "Packaging units cannot be changed after batches have been created.")
+
+        is_composite = data.get("is_composite")
+        if not self.instance._state.adding and is_composite != self.instance.is_composite:
+            if is_composite and Batch.objects.filter(product_id=self.instance.pk).exists():
+                self.add_error(
+                    "is_composite",
+                    "Cannot convert to a composite item because batches already exist for this product.",
+                )
+            if is_composite and ProductComponent.objects.filter(component_id=self.instance.pk).exists():
+                self.add_error(
+                    "is_composite",
+                    "Cannot convert to a composite item because this product is used as a component in another item.",
+                )
         return data
+
+
+class ProductComponentForm(forms.ModelForm):
+    component = forms.ModelChoiceField(queryset=Product.unscoped_objects.none(), label="Component item")
+
+    class Meta:
+        model = ProductComponent
+        fields = ["component", "quantity"]
+
+    def __init__(self, *args, parent_product=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        qs = Product.objects.filter(is_active=True, is_composite=False).select_related("manufacturer").order_by("name")
+        if parent_product and parent_product.pk:
+            qs = qs.exclude(pk=parent_product.pk)
+        self.fields["component"].queryset = qs
+
+
+class BaseProductComponentFormSet(BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        seen = set()
+        active_count = 0
+        for form in self.forms:
+            if not form.cleaned_data or form.cleaned_data.get("DELETE"):
+                continue
+            component = form.cleaned_data.get("component")
+            if component is None:
+                continue
+            if component.is_composite:
+                raise forms.ValidationError("A composite item cannot contain another composite item.")
+            if component.pk in seen:
+                raise forms.ValidationError(f"Duplicate component: {component.name}.")
+            seen.add(component.pk)
+            active_count += 1
+        if self.instance and self.instance.is_composite and active_count == 0:
+            raise forms.ValidationError("A composite item must have at least one component.")
+
+
+ProductComponentFormSet = inlineformset_factory(
+    Product,
+    ProductComponent,
+    fk_name="parent",
+    form=ProductComponentForm,
+    formset=BaseProductComponentFormSet,
+    extra=0,
+    can_delete=True,
+    min_num=0,
+)
+

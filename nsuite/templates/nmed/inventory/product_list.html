@@ -5,7 +5,7 @@
 <div class="page-header">
   <div>
     <div class="page-header__title">Inventory</div>
-    <div class="page-header__sub">Stock by product, in base units</div>
+    <div class="page-header__sub">Stock by standard product</div>
   </div>
   <div class="page-header__actions">
     {% if user.can_post_invoices or user.is_superuser %}
@@ -38,7 +38,7 @@
           <td><a href="{% url 'inventory_product' product.pk %}">{{ product.name }}</a>{% if not product.is_active %} <span class="badge badge-gray">Inactive</span>{% endif %}</td>
           <td>{{ product.manufacturer.name }}</td>
           <td class="td-num">{{ product.batch_count }}</td>
-          <td class="td-num">{{ product.total_qty }} <span class="text-muted">{{ product.base_unit_label }}</span></td>
+          <td class="td-num">{{ product.total_qty }} <span class="text-muted">{{ product.display_unit }}</span></td>
           <td><a href="{% url 'inventory_product' product.pk %}" class="btn btn-ghost btn-xs">View Batches</a></td>
         </tr>
         {% empty %}

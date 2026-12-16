@@ -29,7 +29,7 @@ class UnlinkedExpiryReturnTests(TestCase):
         )
         self.data = {
             "submission_key": uuid4(), "batch_id": self.batch.pk, "supplier_id": self.supplier.pk,
-            "return_date": timezone.localdate(), "quantity": 3, "unit": "STRIP", "rate": Decimal("50"),
+            "return_date": timezone.localdate(), "quantity": 30, "rate": Decimal("5"),
             "discount_pct": Decimal("10"), "gst_rate": Decimal("12"), "invoice_type": "TAX_INVOICE",
             "notes": "Supplier agreed",
         }
@@ -50,7 +50,7 @@ class UnlinkedExpiryReturnTests(TestCase):
         self.assertEqual(PurchaseReturn.objects.count(), 1)
 
     def test_rejects_bad_date_and_insufficient_stock(self):
-        for changes in ({"return_date": date(2020, 12, 31)}, {"quantity": 11}):
+        for changes in ({"return_date": date(2020, 12, 31)}, {"quantity": 101}):
             with self.subTest(changes=changes), self.assertRaises(ValidationError):
                 post_unlinked_expiry_return(**{**self.data, **changes})
         self.batch.refresh_from_db()
@@ -66,13 +66,10 @@ class UnlinkedExpiryReturnTests(TestCase):
         discount = rendered.context["form"]["discount_pct"]
         self.assertFalse(discount.field.required)
         self.assertNotIn("required", str(discount))
-        unit_values = [value for value, _label in rendered.context["form"].fields["unit"].choices]
-        self.assertIn("UNIT", unit_values)
-        self.assertContains(rendered, self.batch.product.base_unit_label)
         response = self.client.post(url, {
             "submission_key": str(uuid4()), "supplier": str(self.supplier.pk),
-            "return_date": timezone.localdate().isoformat(), "quantity": "3", "unit": "STRIP",
-            "rate": "50", "discount_pct": "", "gst_rate": "12", "invoice_type": "TAX_INVOICE",
+            "return_date": timezone.localdate().isoformat(), "quantity": "30",
+            "rate": "5", "discount_pct": "", "gst_rate": "12", "invoice_type": "TAX_INVOICE",
             "notes": "Supplier agreed",
         })
         note = PurchaseReturn.unscoped_objects.get()

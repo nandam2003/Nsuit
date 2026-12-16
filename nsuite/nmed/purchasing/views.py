@@ -55,7 +55,7 @@ class PurchaseCreateView(BillingRequiredMixin, TenantRequiredMixin, View):
                 PurchaseLine(
                     product_id=data["product"].pk, batch_number=data["batch_number"],
                     expiry_date=data["expiry"], mrp=data["mrp"], quantity=data["quantity"],
-                    free_quantity=data["free_quantity"], unit=data["unit"], rate=data["purchase_rate"],
+                    free_quantity=data["free_quantity"], rate=data["purchase_rate"],
                     sale_rate=data["sale_rate"], discount_pct=data["discount_pct"], gst_rate=data["gst_rate"],
                 )
                 for data in formset.cleaned_data if data
@@ -199,7 +199,7 @@ class UnlinkedExpiryReturnView(BillingRequiredMixin, TenantRequiredMixin, View):
                 note = post_unlinked_expiry_return(
                     submission_key=form.cleaned_data["submission_key"], batch_id=batch.pk,
                     supplier_id=form.cleaned_data["supplier"].pk, return_date=form.cleaned_data["return_date"],
-                    quantity=form.cleaned_data["quantity"], unit=form.cleaned_data["unit"],
+                    quantity=form.cleaned_data["quantity"],
                     rate=form.cleaned_data["rate"], discount_pct=form.cleaned_data["discount_pct"],
                     gst_rate=form.cleaned_data["gst_rate"], invoice_type=form.cleaned_data["invoice_type"],
                     notes=form.cleaned_data["notes"],

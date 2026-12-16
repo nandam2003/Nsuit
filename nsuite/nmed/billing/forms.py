@@ -9,7 +9,7 @@ from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
 
 from nmed.catalog.models import Product
-from nmed.catalog.widgets import ProductUnitSelect
+from nmed.catalog.widgets import ProductSelect
 from nmed.inventory.models import Batch
 from nmed.parties.models import Party
 
@@ -77,30 +77,32 @@ class BatchSelect(forms.Select):
         batch = getattr(value, "instance", None)
         if batch is not None:
             option["attrs"].update({
-                "data-base-rate": str(batch.sale_rate),
-                "data-units-per-strip": str(batch.product.units_per_strip),
-                "data-strips-per-box": str(batch.product.strips_per_box),
-                "data-base-unit": batch.product.base_unit_label,
-                "data-middle-unit": batch.product.middle_pack_label,
-                "data-outer-unit": batch.product.outer_pack_label,
+                "data-sale-rate": str(batch.sale_rate),
+                "data-unit-label": batch.product.display_unit,
                 "data-product-id": str(batch.product_id),
                 "data-available-stock": str(batch.current_qty),
+                "data-mrp": str(batch.mrp),
             })
         return option
 
 
 class SalesLineForm(forms.Form):
     product = forms.ModelChoiceField(
-        queryset=Product.unscoped_objects.none(), widget=ProductUnitSelect,
-        required=False, label="Select product",
+        queryset=Product.unscoped_objects.none(),
+        widget=ProductSelect,
+        required=True,
+        label="Select product",
     )
-    batch = SellableBatchField(queryset=Batch.unscoped_objects.none(), widget=BatchSelect)
-    unit = forms.ChoiceField(choices=[("", "---------"), *SalesItem.BillingUnit.choices], initial="")
+    batch = SellableBatchField(
+        queryset=Batch.unscoped_objects.none(),
+        widget=BatchSelect,
+        required=False,
+    )
     quantity = forms.IntegerField(min_value=1, label="Quantity")
     free_quantity = forms.IntegerField(min_value=0, initial=0, label="Free quantity")
     rate = forms.DecimalField(
         max_digits=10, decimal_places=4, min_value=Decimal("0"),
-        help_text="Tax-exclusive rate per selected unit",
+        help_text="Tax-exclusive rate per item/pack",
     )
     discount_pct = forms.DecimalField(
         max_digits=5, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100"), initial=0
@@ -108,21 +110,48 @@ class SalesLineForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["product"].queryset = Product.objects.filter(is_active=True).select_related(
-            "manufacturer"
-        ).order_by("name")
-        self.fields["batch"].queryset = Batch.objects.filter(
-            current_qty__gt=0, quarantine=False, expiry_date__gte=timezone.localdate(),
-            product__is_active=True, product__tenant_id=get_current_tenant_id(),
-        ).select_related(
-            "tenant", "product", "product__manufacturer", "product__hsn"
-        ).order_by("expiry_date", "product__name", "batch_number")
+        self.fields["product"].queryset = (
+            Product.objects.filter(is_active=True)
+            .select_related("manufacturer")
+            .prefetch_related("components__component")
+            .order_by("name")
+        )
+        self.fields["batch"].queryset = (
+            Batch.objects.filter(
+                current_qty__gt=0,
+                quarantine=False,
+                expiry_date__gte=timezone.localdate(),
+                product__is_active=True,
+                product__tenant_id=get_current_tenant_id(),
+            )
+            .select_related("tenant", "product", "product__manufacturer", "product__hsn")
+            .order_by("expiry_date", "product__name", "batch_number")
+        )
 
     def clean(self):
         data = super().clean()
         product, batch = data.get("product"), data.get("batch")
-        if product and batch and batch.product_id != product.pk:
-            self.add_error("batch", "Select a batch for the selected product.")
+        if not product:
+            return data
+        if product.is_composite:
+            comps = list(product.components.all())
+            if not comps:
+                self.add_error("product", "This composite item has no components configured.")
+                return data
+            if len(comps) == 1:
+                comp = comps[0]
+                if not batch:
+                    self.add_error("batch", "Select a batch for the component item.")
+                elif batch.product_id != comp.component_id:
+                    self.add_error("batch", f"Select a batch of {comp.component.name}.")
+            else:
+                # Multi-component kit uses FEFO across component batches
+                data["batch"] = None
+        else:
+            if not batch:
+                self.add_error("batch", "Select a batch for the selected product.")
+            elif batch.product_id != product.pk:
+                self.add_error("batch", "Select a batch for the selected product.")
         return data
 
 

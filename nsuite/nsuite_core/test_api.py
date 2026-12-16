@@ -56,7 +56,7 @@ class JwtApiTests(TestCase):
             "submission_key": str(uuid4()), "customer_id": str(self.customer.pk),
             "bill_date": "2026-11-28", "invoice_type": "TAX_INVOICE", "payment_mode": "CREDIT",
             "lines": [{"batch_id": str(self.batch.pk), "quantity": 10, "free_quantity": 1,
-                       "unit": "STRIP", "rate": "50", "discount_pct": "10"}],
+                       "rate": "50", "discount_pct": "10"}],
         }
         response = self.client.post(reverse("api_sales"), data, format="json")
         self.assertEqual(response.status_code, 201)
@@ -65,13 +65,13 @@ class JwtApiTests(TestCase):
         self.assertEqual(self.client.post(reverse("api_sales"), data, format="json").status_code, 400)
         self.assertEqual(SalesInvoice.unscoped_objects.count(), 1)
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 390)
+        self.assertEqual(self.batch.current_qty, 39)
 
     def test_cross_tenant_sale_and_readonly_write_are_rejected(self):
         data = {
             "submission_key": str(uuid4()), "customer_id": str(self.customer.pk),
             "bill_date": "2026-11-28", "invoice_type": "TAX_INVOICE", "payment_mode": "CREDIT",
-            "lines": [{"batch_id": str(self.other_batch.pk), "quantity": 1, "unit": "UNIT", "rate": "1"}],
+            "lines": [{"batch_id": str(self.other_batch.pk), "quantity": 1, "rate": "1"}],
         }
         self.authenticate("operator")
         self.assertEqual(self.client.post(reverse("api_sales"), data, format="json").status_code, 400)
@@ -87,7 +87,7 @@ class JwtApiTests(TestCase):
             "supplier_invoice_no": "SUP-1", "supplier_invoice_date": "2026-11-28",
             "invoice_type": "TAX_INVOICE", "payment_mode": "CREDIT", "rate_inclusive": True,
             "lines": [{"product_id": str(self.product.pk), "batch_number": "NEW", "expiry_date": "2030-08-31",
-                       "mrp": "120", "quantity": 1, "unit": "UNIT", "rate": "112", "sale_rate": "120",
+                       "mrp": "120", "quantity": 1, "rate": "112", "sale_rate": "120",
                        "gst_rate": "12"}],
         }
         response = self.client.post(reverse("api_purchases"), data, format="json")
@@ -110,7 +110,7 @@ class JwtApiTests(TestCase):
             "submission_key": str(uuid4()), "customer_id": str(self.customer.pk),
             "bill_date": "2026-11-28", "invoice_type": "TAX_INVOICE", "payment_mode": "CREDIT",
             "lines": [{"batch_id": str(self.batch.pk), "quantity": 10, "free_quantity": 1,
-                       "unit": "STRIP", "rate": "50", "discount_pct": "10"}],
+                       "rate": "50", "discount_pct": "10"}],
         }, format="json")
         self.assertEqual(sale.status_code, 201)
         invoice_id, item_id = sale.data["id"], sale.data["items"][0]["id"]
@@ -143,7 +143,7 @@ class JwtApiTests(TestCase):
             "supplier_invoice_no": "SUP-1", "supplier_invoice_date": "2026-11-28",
             "invoice_type": "TAX_INVOICE", "payment_mode": "CREDIT",
             "lines": [{"product_id": str(self.product.pk), "batch_number": "NEW", "expiry_date": "2030-08-31",
-                       "mrp": "120", "quantity": 1, "unit": "UNIT", "rate": "100", "sale_rate": "120",
+                       "mrp": "120", "quantity": 1, "rate": "100", "sale_rate": "120",
                        "gst_rate": "12"}],
         }, format="json")
         self.assertEqual(purchase.status_code, 201)
@@ -163,7 +163,7 @@ class JwtApiTests(TestCase):
             "supplier_invoice_no": "SUP-1", "supplier_invoice_date": "2026-11-28",
             "invoice_type": "TAX_INVOICE", "payment_mode": "CREDIT",
             "lines": [{"product_id": str(self.product.pk), "batch_number": "NEW", "expiry_date": "2030-08-31",
-                       "mrp": "120", "quantity": 1, "unit": "UNIT", "rate": "100", "sale_rate": "120",
+                       "mrp": "120", "quantity": 1, "rate": "100", "sale_rate": "120",
                        "gst_rate": "12"}],
         }, format="json")
         self.assertEqual(purchase.status_code, 201)

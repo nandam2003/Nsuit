@@ -6,7 +6,7 @@ from django.forms import formset_factory
 from django.utils import timezone
 
 from nmed.billing.forms import SalesReturnForm
-from nmed.catalog.units import product_unit_choices
+from nmed.catalog.models import Product
 from nmed.inventory.forms import OpeningStockForm
 from nmed.parties.models import Party
 
@@ -40,18 +40,17 @@ class PurchaseEntryForm(forms.Form):
 class PurchaseLineForm(OpeningStockForm):
     mrp = forms.DecimalField(
         max_digits=10, decimal_places=2, min_value=Decimal("0"),
-        help_text="MRP per selected unit; it must convert exactly to two decimal places per middle pack.",
+        help_text="MRP per item/pack.",
     )
     sale_rate = forms.DecimalField(
         max_digits=10, decimal_places=4, min_value=Decimal("0"),
-        help_text="Tax-exclusive sale rate per selected unit; the base-unit rate is rounded to four decimal places.",
+        help_text="Tax-exclusive sale rate per item/pack.",
     )
-    unit = forms.ChoiceField(choices=[("", "---------"), *PurchaseItem.BillingUnit.choices], initial="")
     quantity = forms.IntegerField(min_value=1, label="Quantity")
     free_quantity = forms.IntegerField(min_value=0, initial=0, label="Free quantity")
     purchase_rate = forms.DecimalField(
         max_digits=10, decimal_places=4, min_value=Decimal("0"),
-        help_text="Supplier rate per selected unit, using the invoice's inclusive/exclusive setting",
+        help_text="Supplier rate per item/pack, using the invoice's inclusive/exclusive setting",
     )
     discount_pct = forms.DecimalField(
         max_digits=5, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100"),
@@ -65,6 +64,12 @@ class PurchaseLineForm(OpeningStockForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["product"].label = "Select product"
+        self.fields["product"].queryset = (
+            Product.objects.filter(is_active=True)
+            .select_related("manufacturer")
+            .prefetch_related("components__component")
+            .order_by("name")
+        )
 
     def clean_discount_pct(self):
         return self.cleaned_data.get("discount_pct") or Decimal("0")
@@ -75,6 +80,7 @@ class PurchaseLineForm(OpeningStockForm):
             return value
         product = self.cleaned_data.get("product")
         return product.effective_gst_rate if product else None
+
 
 PurchaseLineFormSet = formset_factory(
     PurchaseLineForm, extra=0, min_num=1, validate_min=True, max_num=100, validate_max=True
@@ -91,10 +97,9 @@ class UnlinkedExpiryReturnForm(forms.Form):
     supplier = forms.ModelChoiceField(queryset=Party.unscoped_objects.none())
     return_date = forms.DateField(initial=timezone.localdate, widget=forms.DateInput(attrs={"type": "date"}))
     quantity = forms.IntegerField(min_value=1)
-    unit = forms.ChoiceField(choices=[("", "---------"), *PurchaseItem.BillingUnit.choices])
     rate = forms.DecimalField(
         max_digits=10, decimal_places=4, min_value=Decimal("0"),
-        help_text="Supplier-confirmed tax-exclusive credit rate per selected unit.",
+        help_text="Supplier-confirmed tax-exclusive credit rate per unit.",
     )
     discount_pct = forms.DecimalField(
         max_digits=5, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100"),
@@ -111,8 +116,6 @@ class UnlinkedExpiryReturnForm(forms.Form):
         self.fields["supplier"].queryset = Party.objects.filter(
             is_active=True, party_type__in=[Party.PartyType.SUPPLIER, Party.PartyType.BOTH]
         ).order_by("name")
-        if batch is not None:
-            self.fields["unit"].choices = product_unit_choices(batch.product)
 
     def clean_discount_pct(self):
         return self.cleaned_data.get("discount_pct") or Decimal("0")

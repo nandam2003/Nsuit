@@ -1,15 +1,34 @@
+import json
+
 from django import forms
 
 
-class ProductUnitSelect(forms.Select):
+class ProductSelect(forms.Select):
     def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
         option = super().create_option(name, value, label, selected, index, subindex, attrs)
         product = getattr(value, "instance", None)
         if product is not None:
-            option["label"] = f"{label} [Base unit: {product.base_unit_label}]"
+            unit = product.display_unit
+            if product.is_composite:
+                comps = [
+                    {
+                        "id": str(c.component_id),
+                        "name": c.component.name,
+                        "qty": c.quantity,
+                        "unit": c.component.display_unit,
+                    }
+                    for c in product.components.all()
+                ]
+                summary = ", ".join(f"{c['qty']}×{c['name']}" for c in comps)
+                option["label"] = f"{label} [Composite: {summary}]" if summary else f"{label} [Composite]"
+            else:
+                comps = []
+                if product.unit_label:
+                    option["label"] = f"{label} [{product.unit_label}]"
             option["attrs"].update({
-                "data-base-unit": product.base_unit_label,
-                "data-middle-unit": product.middle_pack_label,
-                "data-outer-unit": product.outer_pack_label,
+                "data-unit-label": unit,
+                "data-is-composite": "true" if product.is_composite else "false",
+                "data-components": json.dumps(comps),
             })
         return option
+
