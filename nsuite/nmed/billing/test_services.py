@@ -39,15 +39,15 @@ def sale_fixtures():
     manufacturer = Manufacturer.unscoped_objects.create(tenant=tenant, name="Brand", short_code="BR")
     product = Product.unscoped_objects.create(
         tenant=tenant, name="Medicine", manufacturer=manufacturer, gst_rate=Decimal("12"),
-        units_per_strip=10, strips_per_box=1,
+        unit_label="Strip",
     )
     batch = Batch.unscoped_objects.create(
         tenant=tenant, product=product, batch_number="ABC",
         expiry_date=timezone.localdate() + timedelta(days=100), mrp=Decimal("100"),
-        purchase_rate=Decimal("3"), sale_rate=Decimal("6"), current_qty=500,
+        purchase_rate=Decimal("30"), sale_rate=Decimal("60"), current_qty=50,
     )
     line = SalesLine(
-        batch_id=batch.pk, quantity=10, free_quantity=1, unit="STRIP",
+        product_id=product.pk, batch_id=batch.pk, quantity=10, free_quantity=1,
         rate=Decimal("50"), discount_pct=Decimal("10"),
     )
     return tenant, customer, product, batch, line
@@ -74,8 +74,8 @@ class SalesServiceTests(TestCase):
         self.assertEqual((invoice.gross_amount, invoice.total_discount, invoice.net_amount),
                          (Decimal("500"), Decimal("50"), Decimal("504")))
         self.assertEqual((invoice.cgst_amount, invoice.sgst_amount), (Decimal("27"), Decimal("27")))
-        self.assertEqual((self.batch.current_qty, item.qty_in_base_units, item.free_qty_in_base_units), (390, 100, 10))
-        self.assertEqual(StockMovement.objects.get().qty_change, -110)
+        self.assertEqual((self.batch.current_qty, item.unpacked_qty, item.unpacked_free_qty), (39, 10, 1))
+        self.assertEqual(StockMovement.objects.get().qty_change, -11)
         ledger = PartyLedgerEntry.objects.get()
         self.assertEqual((ledger.debit, ledger.credit, ledger.running_balance),
                          (Decimal("504"), Decimal("0"), Decimal("504")))
@@ -100,13 +100,13 @@ class SalesServiceTests(TestCase):
         self.assertEqual(list(PartyLedgerEntry.objects.values_list("running_balance", flat=True)),
                          [Decimal("499"), Decimal("0")])
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 380)
+        self.assertEqual(self.batch.current_qty, 38)
 
     def test_reject_oversell_even_for_repeated_batch_and_roll_back(self):
         with self.assertRaises(ValidationError):
             post_sale(**{**self.data, "lines": [replace(self.line, quantity=25), replace(self.line, quantity=25)]})
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 500)
+        self.assertEqual(self.batch.current_qty, 50)
         self.assertFalse(SalesInvoice.objects.exists())
         self.assertFalse(StockMovement.objects.exists())
         self.assertFalse(InvoiceSequence.objects.exists())
@@ -138,9 +138,60 @@ class SalesServiceTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "already submitted"):
             post_sale(**self.data)
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 390)
+        self.assertEqual(self.batch.current_qty, 39)
         self.assertEqual(SalesInvoice.objects.count(), 1)
         self.assertEqual(PartyLedgerEntry.objects.count(), 1)
+
+    def test_single_component_composite_pack_deducts_from_selected_component_batch(self):
+        from nmed.catalog.models import ProductComponent
+
+        box = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Medicine Box", manufacturer=self.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Box", is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=box, component=self.product, quantity=10,
+        )
+        box_line = SalesLine(
+            product_id=box.pk, batch_id=self.batch.pk, quantity=2, free_quantity=0,
+            rate=Decimal("600"), discount_pct=Decimal("0"),
+        )
+        invoice = post_sale(**{**self.data, "lines": [box_line]})
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.current_qty, 30)
+        item = invoice.items.get()
+        self.assertEqual((item.product_name, item.qty, item.unpacked_qty), ("Medicine Box", 2, 20))
+        self.assertEqual(item.consumptions.get().qty_deducted, 20)
+
+    def test_multi_component_composite_kit_deducts_fefo_across_components(self):
+        from nmed.catalog.models import ProductComponent
+
+        syrup = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Syrup", manufacturer=self.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Bottle",
+        )
+        syrup_batch = Batch.unscoped_objects.create(
+            tenant=self.tenant, product=syrup, batch_number="SYR1",
+            expiry_date=timezone.localdate() + timedelta(days=60), mrp=Decimal("80"),
+            purchase_rate=Decimal("40"), sale_rate=Decimal("60"), current_qty=10,
+        )
+        kit = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Combo Kit", manufacturer=self.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Kit", is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(tenant=self.tenant, parent=kit, component=self.product, quantity=2)
+        ProductComponent.unscoped_objects.create(tenant=self.tenant, parent=kit, component=syrup, quantity=1)
+        kit_line = SalesLine(
+            product_id=kit.pk, batch_id=None, quantity=3, free_quantity=0,
+            rate=Decimal("180"), discount_pct=Decimal("0"),
+        )
+        invoice = post_sale(**{**self.data, "lines": [kit_line]})
+        self.batch.refresh_from_db()
+        syrup_batch.refresh_from_db()
+        self.assertEqual(self.batch.current_qty, 44)
+        self.assertEqual(syrup_batch.current_qty, 7)
+        item = invoice.items.get()
+        self.assertEqual(item.consumptions.count(), 2)
 
 
 class SalesViewsTests(TestCase):
@@ -159,7 +210,8 @@ class SalesViewsTests(TestCase):
             "bill_discount_pct": "0", "freight": "0", "adjustment": "0",
             "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
             "lines-MIN_NUM_FORMS": "1", "lines-MAX_NUM_FORMS": "100",
-            "lines-0-batch": str(self.batch.pk), "lines-0-unit": "STRIP", "lines-0-quantity": "10",
+            "lines-0-product": str(self.batch.product_id),
+            "lines-0-batch": str(self.batch.pk), "lines-0-quantity": "10",
             "lines-0-free_quantity": "1", "lines-0-rate": "50", "lines-0-discount_pct": "10",
         }
 
@@ -170,8 +222,7 @@ class SalesViewsTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse("sales_create"))
         self.assertEqual(response.context["formset"].total_form_count(), 1)
-        self.assertContains(response, 'data-base-unit="Tablet"')
-        self.assertContains(response, "Base unit: Tablet")
+        self.assertContains(response, 'data-unit-label="Strip"')
 
     def test_product_choices_and_batch_product_metadata(self):
         self.client.force_login(self.user)
@@ -194,10 +245,10 @@ class SalesViewsTests(TestCase):
             f">ABC [MRP: ₹100.00] (EXP: {self.batch.expiry_date:%d/%m/%Y})</option>",
             batch_widget,
         )
-        self.assertIn('data-base-rate="6.0000"', batch_widget)
+        self.assertIn('data-sale-rate="60.0000"', batch_widget)
         self.assertIn(f'data-product-id="{self.batch.product_id}"', batch_widget)
-        self.assertIn('data-available-stock="500"', batch_widget)
-        self.assertIn('data-base-unit="Tablet"', batch_widget)
+        self.assertIn('data-available-stock="50"', batch_widget)
+        self.assertIn('data-unit-label="Strip"', batch_widget)
 
     def test_selected_product_must_match_batch(self):
         self.client.force_login(self.user)
@@ -227,7 +278,7 @@ class SalesViewsTests(TestCase):
         self.assertContains(detail, "Customer")
         self.assertContains(detail, "Medicine")
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 390)
+        self.assertEqual(self.batch.current_qty, 39)
         printed = self.client.get(reverse("sales_print", args=[invoice.pk]))
         for value in ("Agency", "Customer", "Medicine", "Dis Qty", "504.00", "Authorised Signatory"):
             self.assertContains(printed, value)
@@ -284,7 +335,7 @@ class SalesViewsTests(TestCase):
         set_current_tenant(str(self.tenant.pk))
         try:
             line = SalesLine(
-                batch_id=self.batch.pk, quantity=1, free_quantity=0, unit="STRIP",
+                product_id=self.batch.product_id, batch_id=self.batch.pk, quantity=1, free_quantity=0,
                 rate=Decimal("10"), discount_pct=Decimal("0"),
             )
             invoice = post_sale(
@@ -315,7 +366,7 @@ class SalesViewsTests(TestCase):
         data = {**self.data, "lines-TOTAL_FORMS": "3"}
         for index in (1, 2):
             data.update({
-                f"lines-{index}-batch": "", f"lines-{index}-unit": "", f"lines-{index}-quantity": "",
+                f"lines-{index}-product": "", f"lines-{index}-batch": "", f"lines-{index}-quantity": "",
                 f"lines-{index}-free_quantity": "0", f"lines-{index}-rate": "",
                 f"lines-{index}-discount_pct": "0",
             })
@@ -335,7 +386,7 @@ class SalesViewsTests(TestCase):
             "credit_limit": "0.00", "credit_limit_exceeded": False,
         })
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 500)
+        self.assertEqual(self.batch.current_qty, 50)
         self.assertFalse(SalesInvoice.unscoped_objects.exists())
         self.assertEqual(self.client.post(reverse("sales_create"), data).status_code, 302)
         invoice = SalesInvoice.unscoped_objects.get()
@@ -394,8 +445,8 @@ class SalesViewsTests(TestCase):
         self.assertContains(response, "balance 125.00")
         self.assertContains(response, "limit reached")
         self.assertContains(response, "DL incomplete")
-        self.assertContains(response, 'data-base-rate="6.0000"')
-        self.assertContains(response, 'data-units-per-strip="10"')
+        self.assertContains(response, 'data-sale-rate="60.0000"')
+        self.assertContains(response, 'data-unit-label="Strip"')
 
     def test_other_agency_cannot_view_or_print_invoice(self):
         self.client.force_login(self.user)
@@ -412,7 +463,7 @@ class SalesViewsTests(TestCase):
 class SalesConcurrencyTests(TransactionTestCase):
     def test_concurrent_sales_cannot_oversell(self):
         tenant, customer, _, batch, line = sale_fixtures()
-        batch.current_qty = 110
+        batch.current_qty = 11
         batch.save()
         barrier = Barrier(2)
 

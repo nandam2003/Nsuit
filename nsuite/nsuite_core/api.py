@@ -41,14 +41,21 @@ class PartySerializer(serializers.ModelSerializer):
         fields = ["id", "name", "party_type", "state_code", "gstin"]
 
 
+class ProductComponentSerializer(serializers.Serializer):
+    component_id = serializers.UUIDField(read_only=True)
+    component_name = serializers.CharField(source="component.name", read_only=True)
+    quantity = serializers.IntegerField(read_only=True)
+
+
 class ProductSerializer(serializers.ModelSerializer):
     manufacturer_code = serializers.CharField(source="manufacturer.short_code", read_only=True)
+    components = ProductComponentSerializer(many=True, read_only=True)
 
     class Meta:
         model = Product
         fields = [
-            "id", "name", "manufacturer_code", "gst_rate", "pack_display", "base_unit_label",
-            "units_per_strip", "middle_pack_label", "strips_per_box", "outer_pack_label",
+            "id", "name", "manufacturer_code", "gst_rate", "unit_label", "pack_display",
+            "is_composite", "components",
         ]
 
 
@@ -68,9 +75,9 @@ class SalesItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = SalesItem
         fields = [
-            "id", "product_name", "mfr_code", "hsn_code", "pack_display", "batch_number", "expiry_date",
-            "mrp", "qty", "free_qty", "billing_unit", "rate", "discount_pct", "taxable_value",
-            "gst_rate", "cgst_amount", "sgst_amount", "igst_amount", "line_total",
+            "id", "product_id", "product_name", "mfr_code", "hsn_code", "pack_display", "unit_label",
+            "batch_number", "expiry_date", "mrp", "qty", "free_qty", "rate", "discount_pct",
+            "taxable_value", "gst_rate", "cgst_amount", "sgst_amount", "igst_amount", "line_total",
         ]
 
 
@@ -92,8 +99,8 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseItem
         fields = [
-            "id", "product_name", "mfr_code", "hsn_code", "pack_display", "batch_number", "expiry_date",
-            "mrp", "qty", "free_qty", "billing_unit", "purchase_rate", "discount_pct", "taxable_value",
+            "id", "product_name", "mfr_code", "hsn_code", "pack_display", "unit_label", "batch_number",
+            "expiry_date", "mrp", "qty", "free_qty", "purchase_rate", "discount_pct", "taxable_value",
             "gst_rate", "cgst_amount", "sgst_amount", "igst_amount", "line_total",
         ]
 
@@ -120,7 +127,7 @@ class SalesReturnItemSerializer(serializers.ModelSerializer):
         model = SalesReturnItem
         fields = [
             "id", "original_item_id", "product_name", "batch_number", "qty_returned", "free_qty_returned",
-            "billing_unit", "quarantine_on_return", "taxable_value", "gst_rate", "cgst_amount",
+            "unit_label", "quarantine_on_return", "taxable_value", "gst_rate", "cgst_amount",
             "sgst_amount", "igst_amount", "line_total",
         ]
 
@@ -141,7 +148,7 @@ class PurchaseReturnItemSerializer(serializers.ModelSerializer):
         model = PurchaseReturnItem
         fields = [
             "id", "original_item_id", "product_name", "batch_number", "qty", "free_qty",
-            "billing_unit", "taxable_value", "gst_rate", "cgst_amount", "sgst_amount", "igst_amount",
+            "unit_label", "taxable_value", "gst_rate", "cgst_amount", "sgst_amount", "igst_amount",
             "line_total",
         ]
 
@@ -183,10 +190,10 @@ class VoucherOutputSerializer(serializers.ModelSerializer):
 
 
 class SalesLineInputSerializer(serializers.Serializer):
-    batch_id = serializers.UUIDField()
+    product_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    batch_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     quantity = serializers.IntegerField(min_value=1)
     free_quantity = serializers.IntegerField(min_value=0, default=0)
-    unit = serializers.ChoiceField(choices=SalesItem.BillingUnit.choices)
     rate = serializers.DecimalField(max_digits=10, decimal_places=4, min_value=Decimal("0"))
     discount_pct = serializers.DecimalField(
         max_digits=5, decimal_places=2, min_value=Decimal("0"), max_value=Decimal("100"), default=Decimal("0")
@@ -215,7 +222,6 @@ class PurchaseLineInputSerializer(serializers.Serializer):
     mrp = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"))
     quantity = serializers.IntegerField(min_value=1)
     free_quantity = serializers.IntegerField(min_value=0, default=0)
-    unit = serializers.ChoiceField(choices=SalesItem.BillingUnit.choices)
     rate = serializers.DecimalField(max_digits=10, decimal_places=4, min_value=Decimal("0"))
     sale_rate = serializers.DecimalField(max_digits=10, decimal_places=4, min_value=Decimal("0"))
     discount_pct = serializers.DecimalField(
@@ -303,7 +309,7 @@ class ProductListAPI(generics.ListAPIView):
     def get_queryset(self):
         return Product.objects.filter(
             is_active=True, manufacturer__tenant_id=self.request.user.tenant_id
-        ).select_related("manufacturer").order_by("name", "pk")
+        ).select_related("manufacturer").prefetch_related("components__component").order_by("name", "pk")
 
 
 class BatchListAPI(generics.ListAPIView):

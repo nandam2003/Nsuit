@@ -76,8 +76,12 @@ class SalesCreateView(BillingRequiredMixin, TenantRequiredMixin, View):
         if form.is_valid() and formset.is_valid():
             lines = [
                 SalesLine(
-                    batch_id=data["batch"].pk, quantity=data["quantity"], free_quantity=data["free_quantity"],
-                    unit=data["unit"], rate=data["rate"], discount_pct=data["discount_pct"],
+                    product_id=data["product"].pk,
+                    batch_id=data["batch"].pk if data.get("batch") else None,
+                    quantity=data["quantity"],
+                    free_quantity=data["free_quantity"],
+                    rate=data["rate"],
+                    discount_pct=data["discount_pct"],
                 )
                 for data in formset.cleaned_data if data
             ]
@@ -113,16 +117,29 @@ class SalesPreviewView(BillingRequiredMixin, TenantRequiredMixin, View):
             for data in formset.cleaned_data:
                 if not data:
                     continue
-                batch = data["batch"]
-                product = batch.product
+                product = data["product"]
+                batch = data.get("batch")
                 if product.manufacturer.tenant_id != tenant.pk or (
                     product.hsn_id and product.hsn.tenant_id != tenant.pk
                 ):
                     raise ValueError("A product has a cross-agency manufacturer or HSN.")
-                base_qty = product.to_base_units(data["quantity"] + data["free_quantity"], data["unit"])
-                quantities[batch.pk] = quantities.get(batch.pk, 0) + base_qty
-                if base_qty <= 0 or quantities[batch.pk] > batch.current_qty:
-                    raise ValueError(f"Insufficient stock or invalid unit conversion for batch {batch.batch_number}.")
+                total_units = data["quantity"] + data["free_quantity"]
+                if not product.is_composite:
+                    if not batch:
+                        raise ValueError(f"Select a batch for {product.name}.")
+                    quantities[batch.pk] = quantities.get(batch.pk, 0) + total_units
+                    if quantities[batch.pk] > batch.current_qty:
+                        raise ValueError(f"Insufficient stock for batch {batch.batch_number}.")
+                else:
+                    comps = list(product.components.select_related("component").all())
+                    if len(comps) == 1:
+                        comp = comps[0]
+                        if not batch:
+                            raise ValueError(f"Select a batch of {comp.component.name} for {product.name}.")
+                        needed = total_units * comp.quantity
+                        quantities[batch.pk] = quantities.get(batch.pk, 0) + needed
+                        if quantities[batch.pk] > batch.current_qty:
+                            raise ValueError(f"Insufficient stock for batch {batch.batch_number}.")
                 amounts.append(calculate_sales_line(
                     qty=data["quantity"], rate=data["rate"], discount_pct=data["discount_pct"],
                     gst_rate=product.gst_rate, invoice_type=form.cleaned_data["invoice_type"],

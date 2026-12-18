@@ -283,56 +283,102 @@
     if (preselected) input.value = preselected.text;
   }
 
+  function getProductComponents(fieldset) {
+    const product = fieldset.querySelector("select[name$='-product']");
+    const sel = product && product.selectedOptions[0];
+    if (!sel || !sel.value || sel.dataset.isComposite !== "true") return null;
+    try { return JSON.parse(sel.dataset.components || "[]"); } catch (e) { return []; }
+  }
+
   function setDefaultRate(fieldset) {
+    const product = fieldset.querySelector("select[name$='-product']");
     const batch = fieldset.querySelector("select[name$='-batch']");
-    const unit = fieldset.querySelector("select[name$='-unit']");
     const rate = fieldset.querySelector("input[name$='-rate']");
+    const comps = getProductComponents(fieldset);
+    if (comps && comps.length > 1) {
+      // Multi-component kit: sum(component.qty * first FEFO batch sale_rate)
+      const allBatchOpts = batch._allOptions || Array.from(batch.options);
+      let total = 0n;
+      let valid = true;
+      for (const c of comps) {
+        const match = allBatchOpts.find((o) => o.value && o.dataset.productId === c.id && Number(o.dataset.availableStock) > 0);
+        if (!match || !/^\d+(\.\d{1,4})?$/.test(match.dataset.saleRate || "")) { valid = false; break; }
+        const pieces = match.dataset.saleRate.split(".");
+        const scaled = BigInt(pieces[0]) * 10000n + BigInt((pieces[1] || "").padEnd(4, "0"));
+        total += scaled * BigInt(c.qty);
+      }
+      if (!valid) { rate.value = ""; return; }
+      rate.value = `${total / 10000n}.${String(total % 10000n).padStart(4, "0")}`;
+      return;
+    }
     const option = batch.selectedOptions[0];
-    if (!option || !option.value || !unit.value) { rate.value = ""; return; }
-    const base = option.dataset.baseRate, strip = option.dataset.unitsPerStrip, box = option.dataset.stripsPerBox;
-    if (!/^\d+(\.\d{1,4})?$/.test(base || "") || !/^[1-9]\d*$/.test(strip || "") || !/^[1-9]\d*$/.test(box || "")) {
+    if (!option || !option.value) { rate.value = ""; return; }
+    const base = option.dataset.saleRate;
+    if (!/^\d+(\.\d{1,4})?$/.test(base || "")) {
       rate.value = ""; preview.innerHTML = `<div class="text-sm text-muted">Default rate unavailable; enter rate manually.</div>`; return;
     }
     const pieces = base.split(".");
     const scaled = BigInt(pieces[0]) * 10000n + BigInt((pieces[1] || "").padEnd(4, "0"));
-    const mult = unit.value === "BOX" ? BigInt(strip) * BigInt(box) : unit.value === "STRIP" ? BigInt(strip) : 1n;
+    const mult = (comps && comps.length === 1) ? BigInt(comps[0].qty) : 1n;
     const v = scaled * mult;
     rate.value = `${v / 10000n}.${String(v % 10000n).padStart(4, "0")}`;
   }
 
-  function updateUnitLabels(fieldset) {
-    const batch = fieldset.querySelector("select[name$='-batch']");
-    const unit = fieldset.querySelector("select[name$='-unit']");
-    if (!batch || !unit) return;
-    const sel = batch.selectedOptions[0];
-    const labels = { BOX: sel ? sel.dataset.outerUnit : "", STRIP: sel ? sel.dataset.middleUnit : "", UNIT: sel ? sel.dataset.baseUnit : "" };
-    for (const opt of unit.options) {
-      if (!opt.dataset.defaultLabel) opt.dataset.defaultLabel = opt.textContent;
-      opt.textContent = labels[opt.value] || opt.dataset.defaultLabel;
-    }
-  }
-
   function updateAvailableStock(fieldset) {
+    const product = fieldset.querySelector("select[name$='-product']");
     const option = fieldset.querySelector("select[name$='-batch']").selectedOptions[0];
     const stock = fieldset.querySelector(".available-stock");
-    stock.textContent = option && option.value
-      ? `Available stock: ${option.dataset.availableStock} ${option.dataset.baseUnit} (when form loaded)`
-      : "";
+    const comps = getProductComponents(fieldset);
+    if (comps && comps.length > 1) {
+      const summary = comps.map((c) => `${c.qty} × ${c.name}`).join(" + ");
+      stock.textContent = `Composite kit (FEFO auto-allocated): ${summary}`;
+      return;
+    }
+    if (!option || !option.value) {
+      if (comps && comps.length === 1) {
+        stock.textContent = `Pack of ${comps[0].qty} × ${comps[0].name} — select a batch with at least ${comps[0].qty} ${comps[0].unit}`;
+      } else {
+        stock.textContent = "";
+      }
+      return;
+    }
+    const avail = Number(option.dataset.availableStock || 0);
+    if (comps && comps.length === 1) {
+      const packs = Math.floor(avail / comps[0].qty);
+      stock.textContent = `Available stock: ${avail} ${option.dataset.unitLabel} (${packs} pack(s) of ${comps[0].qty})`;
+    } else {
+      stock.textContent = `Available stock: ${avail} ${option.dataset.unitLabel} (when form loaded)`;
+    }
   }
 
   function initProductLine(row) {
     const product = row.querySelector("select[name$='-product']");
     const batch = row.querySelector("select[name$='-batch']");
+    const batchWrapper = batch.closest("p") || batch.parentElement;
     const options = Array.from(batch.options);
+    batch._allOptions = options;
     if (!product.value && batch.selectedOptions[0]?.value) {
       product.value = batch.selectedOptions[0].dataset.productId;
     }
     function updateBatches(resetRate) {
       const selected = batch.value;
-      batch.replaceChildren(...options.filter((option) => !option.value || option.dataset.productId === product.value));
+      const comps = getProductComponents(row);
+      if (comps && comps.length > 1) {
+        batch.value = "";
+        if (batchWrapper) batchWrapper.style.display = "none";
+        if (resetRate === true) setDefaultRate(row);
+        updateAvailableStock(row);
+        return;
+      }
+      if (batchWrapper) batchWrapper.style.display = "";
+      const targetProductId = (comps && comps.length === 1) ? comps[0].id : product.value;
+      const minQty = (comps && comps.length === 1) ? comps[0].qty : 1;
+      batch.replaceChildren(...options.filter((option) => {
+        if (!option.value) return true;
+        return option.dataset.productId === targetProductId && Number(option.dataset.availableStock || 0) >= minQty;
+      }));
       batch.value = Array.from(batch.options).some((option) => option.value === selected) ? selected : "";
-      if (resetRate === true && selected && batch.value !== selected) setDefaultRate(row);
-      updateUnitLabels(row);
+      if (resetRate === true && (!selected || batch.value !== selected)) setDefaultRate(row);
       updateAvailableStock(row);
     }
     product.addEventListener("change", function () { updateBatches(true); });
@@ -344,10 +390,10 @@
     schedulePreview();
   });
   salesForm.addEventListener("change", function (e) {
-    if (e.target.name.endsWith("-batch") || e.target.name.endsWith("-unit")) setDefaultRate(e.target.closest(".item-fieldset"));
     if (e.target.name.endsWith("-batch")) {
-      updateUnitLabels(e.target.closest(".item-fieldset"));
-      updateAvailableStock(e.target.closest(".item-fieldset"));
+      const row = e.target.closest(".item-fieldset");
+      setDefaultRate(row);
+      updateAvailableStock(row);
     }
     schedulePreview();
   });

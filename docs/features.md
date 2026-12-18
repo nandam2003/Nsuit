@@ -116,7 +116,7 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
 
 | Report | Format | Notes |
 | --- | --- | --- |
-| Profit & Loss | View + CSV + JSON | Monthly revenue vs. purchase cost vs. gross profit, GST-exclusive, net of discounts & returns |
+| Profit & Loss | View + CSV + JSON | Taxable sales and purchases net of returns, with saved report filters and dashboard presets for rolling months, financial year to date and its four quarters. Custom report dates are inclusive. Their difference is not profit: historical cost of goods sold, inventory changes and expenses are not included. |
 | Stock Valuation | CSV | Includes expired and quarantined stock; MRP assumes the middle pack |
 | Sales Register | CSV (by month) | Excludes credit notes — export the credit note register separately |
 | Sales Tax Summary (HSN) | CSV (by month) | HSN-wise GST summary |

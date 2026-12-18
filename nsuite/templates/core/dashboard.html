@@ -109,7 +109,7 @@
           <td class="td-mono">{{ batch.batch_number }}</td>
           <td>{{ batch.expiry_date|date:"d M Y" }}</td>
           <td>{{ batch.days_to_expiry }}</td>
-          <td class="td-num">{{ batch.current_qty }} <span class="text-muted">{{ batch.product.base_unit_label }}</span></td>
+          <td class="td-num">{{ batch.current_qty }} <span class="text-muted">{{ batch.product.display_unit }}</span></td>
           <td>{% if batch.quarantine %}<span class="badge badge-blue">Quarantined</span>{% else %}In stock{% endif %}</td>
         </tr>
         {% empty %}
@@ -250,10 +250,16 @@
 <div class="card mt-3">
   <div class="card__header">
     <div>
-      <div class="card__title">Profit &amp; Loss — Last 6 Months</div>
-      <div class="card__subtitle">Revenue vs Cost (taxable amounts, GST-exclusive)</div>
+      <div class="card__title">Profit &amp; Loss</div>
+      <div class="card__subtitle">Net sales vs purchases (GST-exclusive). Difference is not profit; inventory and expenses are excluded.</div>
+      <div class="card__subtitle" id="dash-pnl-period"></div>
     </div>
-    <a href="{% url 'pnl_report' %}" class="btn btn-ghost btn-sm">Full Report →</a>
+    <div style="display:flex;align-items:end;gap:.75rem;flex-wrap:wrap">
+      <div class="form-group" style="margin:0"><label for="dash-pnl-filter">Reporting period</label>
+        <select id="dash-pnl-filter">{% include "nmed/reports/pnl_period_options.html" with period="6m" %}</select>
+      </div>
+      <a href="{% url 'pnl_report' %}" class="btn btn-ghost btn-sm">Full Report →</a>
+    </div>
   </div>
 
   <div id="dash-pnl-status" class="text-sm text-muted" aria-live="polite">Loading chart…</div>
@@ -265,13 +271,13 @@
   <div id="dash-pnl-summary" style="display:none;margin-top:1rem">
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;max-width:520px">
       <div class="stat-card" id="ds-rev" style="padding:.75rem 1rem">
-        <div><div class="stat-card__label">6-Mo Revenue</div><div class="stat-card__value" style="font-size:1rem" id="ds-rev-val">—</div></div>
+        <div><div class="stat-card__label">Net sales</div><div class="stat-card__value" style="font-size:1rem" id="ds-rev-val">—</div></div>
       </div>
       <div class="stat-card" id="ds-cogs" style="padding:.75rem 1rem">
-        <div><div class="stat-card__label">6-Mo Purchase Cost</div><div class="stat-card__value" style="font-size:1rem" id="ds-cogs-val">—</div></div>
+        <div><div class="stat-card__label">Net purchases</div><div class="stat-card__value" style="font-size:1rem" id="ds-cogs-val">—</div></div>
       </div>
       <div class="stat-card" id="ds-profit" style="padding:.75rem 1rem">
-        <div><div class="stat-card__label">6-Mo Profit</div><div class="stat-card__value" style="font-size:1rem" id="ds-profit-val">—</div></div>
+        <div><div class="stat-card__label">Sales less purchases</div><div class="stat-card__value" style="font-size:1rem" id="ds-profit-val">—</div></div>
       </div>
     </div>
   </div>
@@ -289,25 +295,34 @@
 {% block extra_js %}
 {% if user.can_manage_payments or user.is_superuser %}
 {% if current_tenant %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha256-oVuKmLV7hVLQnFiNIoaXQFHHUzRkKrAT4gYE2jv6/8=" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" integrity="sha256-DiMmxoaAcr7BWSdgxnKQQ8ruopYKK0bO5qIZKqxqv/A=" crossorigin="anonymous"></script>
 <script>
 (function () {
   const statusEl = document.getElementById('dash-pnl-status');
   const wrapEl   = document.getElementById('dash-chart-wrap');
   const sumEl    = document.getElementById('dash-pnl-summary');
-  if (!statusEl || !wrapEl || !sumEl) return;
+  const filter   = document.getElementById('dash-pnl-filter');
+  const periodEl = document.getElementById('dash-pnl-period');
+  if (!statusEl || !wrapEl || !sumEl || !filter || !periodEl) return;
+  let chart = null;
+  let requestNumber = 0;
 
-  fetch("{% url 'pnl_json' %}?months=6")
+  function load() {
+    const requestId = ++requestNumber;
+    statusEl.style.display = 'block';
+    statusEl.textContent = 'Loading chart…';
+    wrapEl.style.display = 'none';
+    sumEl.style.display = 'none';
+    periodEl.textContent = '';
+    fetch("{% url 'pnl_json' %}?period=" + encodeURIComponent(filter.value))
     .then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     })
     .then(function (json) {
-      const rows = json.data || [];
-      if (!rows.length) {
-        statusEl.textContent = 'No data yet — post some sales and purchases to see the chart.';
-        return;
-      }
+      if (requestId !== requestNumber) return;
+      const rows = json.data;
+      periodEl.textContent = json.start + ' to ' + json.end + ' (inclusive)';
       statusEl.style.display = 'none';
       wrapEl.style.display   = 'block';
       sumEl.style.display    = 'block';
@@ -317,15 +332,13 @@
       const cogs    = rows.map(r => r.cogs);
       const profit  = rows.map(r => r.profit);
 
-      const totRev    = revenue.reduce((a, b) => a + b, 0);
-      const totCogs   = cogs.reduce((a, b) => a + b, 0);
-      const totProfit = profit.reduce((a, b) => a + b, 0);
-      const fmt = v => '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-      document.getElementById('ds-rev-val').textContent  = fmt(totRev);
-      document.getElementById('ds-cogs-val').textContent = fmt(totCogs);
+      const difference = json.summary.difference;
+      const fmt = v => '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('ds-rev-val').textContent  = fmt(json.summary.revenue);
+      document.getElementById('ds-cogs-val').textContent = fmt(json.summary.purchases);
       const profEl = document.getElementById('ds-profit-val');
-      profEl.textContent = fmt(totProfit);
-      profEl.style.color = totProfit >= 0 ? 'var(--success)' : 'var(--danger)';
+      profEl.textContent = fmt(difference);
+      profEl.style.color = difference >= 0 ? 'var(--success)' : 'var(--danger)';
 
       if (typeof Chart === 'undefined') {
         statusEl.style.display = 'block';
@@ -334,17 +347,18 @@
         return;
       }
 
-      new Chart(document.getElementById('dash-pnl-chart').getContext('2d'), {
+      if (chart) chart.destroy();
+      chart = new Chart(document.getElementById('dash-pnl-chart').getContext('2d'), {
         type: 'bar',
         data: {
           labels,
           datasets: [
-            { label: 'Revenue',      data: revenue, backgroundColor: 'rgba(36,87,160,0.8)', borderRadius: 4 },
-            { label: 'Purchase Cost', data: cogs,    backgroundColor: 'rgba(180,83,9,0.7)',  borderRadius: 4 },
+            { label: 'Net sales', data: revenue, backgroundColor: 'rgba(36,87,160,0.8)', borderRadius: 4 },
+            { label: 'Net purchases', data: cogs, backgroundColor: 'rgba(180,83,9,0.7)', borderRadius: 4 },
             {
-              label: 'Gross Profit',
+              label: 'Sales less purchases',
               data: profit,
-              backgroundColor: profit.map(v => v >= 0 ? 'rgba(23,132,74,0.85)' : 'rgba(185,28,28,0.75)'),
+              backgroundColor: profit.map(v => v < 0 ? 'rgba(185,28,28,0.75)' : v > 0 ? 'rgba(23,132,74,0.85)' : 'rgba(100,116,139,0.7)'),
               borderRadius: 4
             }
           ]
@@ -374,8 +388,14 @@
       });
     })
     .catch(function () {
+      if (requestId !== requestNumber) return;
+      statusEl.style.display = 'block';
+      wrapEl.style.display = 'none';
       statusEl.textContent = 'Could not load P&L chart. Check connection or permissions.';
     });
+  }
+  filter.addEventListener('change', load);
+  load();
 })();
 </script>
 {% endif %}

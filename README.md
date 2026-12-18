@@ -52,7 +52,13 @@ is shown.
   WeasyPrint, plus CSV working reports (sales/purchase registers, HSN
   summary, B2B/B2C summaries, credit/debit note registers, stock valuation,
   and a profit & loss report). These are working summaries, **not** official
-  GST filing formats.
+  GST filing formats. The profit & loss screen compares taxable sales and
+  purchases, net of returns, over an inclusive date range of up to 24 calendar
+  months. It does not calculate gross or net profit: historical cost of goods
+  sold, inventory changes and operating expenses are not included. Presets
+  include 3, 6 and 12 months to date, the current Indian financial year to
+  date, and its four full quarters. The report remembers its selected period
+  in the browser; the dashboard offers the same presets without custom dates.
 - **API** — JWT-authenticated, tenant-scoped REST endpoints with an OpenAPI
   schema and interactive docs (`/api/schema/`, `/api/docs/`).
 - **PWA shell** — Installable, with a generic offline notice (no offline

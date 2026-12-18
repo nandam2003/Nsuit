@@ -94,9 +94,9 @@ def post_purchase_return(
             or line.free_quantity < 0 or line.quantity + line.free_quantity == 0
         ):
             raise ValidationError("Return quantities must be non-negative integers and not both zero.")
-        if item.qty <= 0 or item.qty_in_base_units % item.qty:
+        if item.qty <= 0 or item.unpacked_qty % item.qty:
             raise ValidationError("The original purchase unit conversion is invalid.")
-        if item.free_qty and item.free_qty_in_base_units % item.free_qty:
+        if item.free_qty and item.unpacked_free_qty % item.free_qty:
             raise ValidationError("The original free unit conversion is invalid.")
         prior = PurchaseReturnItem.objects.filter(
             original_item=item, return_invoice__status=PurchaseReturn.Status.FINAL
@@ -108,13 +108,13 @@ def post_purchase_return(
         total_free = (prior["free"] or 0) + line.free_quantity
         if total_qty > item.qty or total_free > item.free_qty:
             raise ValidationError("Return quantity cannot exceed the original billed or free quantity.")
-        qty_base = line.quantity * (item.qty_in_base_units // item.qty)
-        free_base = line.free_quantity * (item.free_qty_in_base_units // item.free_qty) if item.free_qty else 0
-        if qty_base + free_base <= 0:
-            raise ValidationError("The original item has an invalid base-unit quantity.")
-        if batch.current_qty < qty_base + free_base:
+        unpacked_qty = line.quantity * (item.unpacked_qty // item.qty)
+        unpacked_free = line.free_quantity * (item.unpacked_free_qty // item.free_qty) if item.free_qty else 0
+        if unpacked_qty + unpacked_free <= 0:
+            raise ValidationError("The original item has an invalid unpacked quantity.")
+        if batch.current_qty < unpacked_qty + unpacked_free:
             raise ValidationError(f"Insufficient stock for batch {batch.batch_number}.")
-        batch.current_qty -= qty_base + free_base
+        batch.current_qty -= unpacked_qty + unpacked_free
         amounts = {}
         for field in ("taxable", "cgst", "sgst", "igst"):
             original = getattr(item, "taxable_value" if field == "taxable" else f"{field}_amount")
@@ -123,7 +123,7 @@ def post_purchase_return(
             )
             if amounts[field] < 0:
                 raise ValidationError("Previous returns exceed the original purchase amounts.")
-        prepared.append((line, item, batch, qty_base, free_base, amounts))
+        prepared.append((line, item, batch, unpacked_qty, unpacked_free, amounts))
 
     number = _next_debit_note_number(tenant, return_date)
     totals = {
@@ -143,12 +143,12 @@ def post_purchase_return(
     )
     debit_note.full_clean()
     debit_note.save()
-    for line, item, batch, qty_base, free_base, amounts in prepared:
+    for line, item, batch, unpacked_qty, unpacked_free, amounts in prepared:
         returned = PurchaseReturnItem(
             tenant=tenant, return_invoice=debit_note, original_item=item, batch=batch,
             product_name=item.product_name, batch_number=item.batch_number, expiry_date=item.expiry_date,
-            billing_unit=item.billing_unit, qty=line.quantity, qty_in_base_units=qty_base,
-            free_qty=line.free_quantity, free_qty_in_base_units=free_base, purchase_rate=item.purchase_rate,
+            unit_label=item.unit_label, qty=line.quantity, unpacked_qty=unpacked_qty,
+            free_qty=line.free_quantity, unpacked_free_qty=unpacked_free, purchase_rate=item.purchase_rate,
             taxable_value=amounts["taxable"], gst_rate=item.gst_rate, cgst_amount=amounts["cgst"],
             sgst_amount=amounts["sgst"], igst_amount=amounts["igst"],
             line_total=sum(amounts.values(), Decimal("0")),
@@ -161,7 +161,7 @@ def post_purchase_return(
                 StockMovement.MovementType.EXPIRY_RETURN if reason == PurchaseReturn.ReturnReason.EXPIRY
                 else StockMovement.MovementType.PURCHASE_RETURN
             ),
-            qty_change=-(qty_base + free_base), reference_id=debit_note.pk,
+            qty_change=-(unpacked_qty + unpacked_free), reference_id=debit_note.pk,
             reference_type="PurchaseReturn", reference_number=debit_note.debit_note_number,
         )
     for batch in batches.values():
@@ -180,15 +180,15 @@ def post_purchase_return(
 @transaction.atomic
 def post_unlinked_expiry_return(
     *, submission_key: UUID, batch_id: UUID, supplier_id: UUID, return_date: date, quantity: int,
-    unit: str, rate: Decimal, discount_pct: Decimal, gst_rate: Decimal, invoice_type: str, notes: str,
+    rate: Decimal, discount_pct: Decimal, gst_rate: Decimal, invoice_type: str, notes: str,
 ) -> PurchaseReturn:
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         raise RuntimeError("Tenant context is not set.")
     if not isinstance(submission_key, UUID) or not isinstance(return_date, date):
         raise ValidationError("A submission key and return date are required.")
-    if unit not in PurchaseItem.BillingUnit.values:
-        raise ValidationError("Invalid return unit.")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+        raise ValidationError("Return quantity must be a positive integer.")
     tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
     if PurchaseReturn.objects.filter(submission_key=submission_key).exists():
         raise ValidationError("This return was already submitted. Check the returns list.")
@@ -217,9 +217,8 @@ def post_unlinked_expiry_return(
         )
     except ValueError as exc:
         raise ValidationError(str(exc)) from exc
-    qty_base = product.to_base_units(quantity, unit)
-    if qty_base <= 0 or batch.current_qty < qty_base:
-        raise ValidationError("Insufficient stock or invalid unit conversion.")
+    if batch.current_qty < quantity:
+        raise ValidationError("Insufficient stock in the selected batch.")
     note = PurchaseReturn(
         tenant=tenant, supplier=supplier, debit_note_date=return_date,
         debit_note_number=_next_debit_note_number(tenant, return_date), submission_key=submission_key,
@@ -232,18 +231,18 @@ def post_unlinked_expiry_return(
     note.save()
     item = PurchaseReturnItem(
         tenant=tenant, return_invoice=note, batch=batch, product_name=product.name,
-        batch_number=batch.batch_number, expiry_date=batch.expiry_date, billing_unit=unit,
-        qty=quantity, qty_in_base_units=qty_base, purchase_rate=rate,
+        batch_number=batch.batch_number, expiry_date=batch.expiry_date, unit_label=product.display_unit,
+        qty=quantity, unpacked_qty=quantity, purchase_rate=rate,
         taxable_value=amounts.taxable, gst_rate=amounts.gst_rate, cgst_amount=amounts.cgst,
         sgst_amount=amounts.sgst, igst_amount=amounts.igst, line_total=amounts.total,
     )
     item.full_clean()
     item.save()
-    batch.current_qty -= qty_base
+    batch.current_qty -= quantity
     batch.save(update_fields=["current_qty", "updated_at"])
     StockMovement.objects.create(
         tenant=tenant, batch=batch, movement_type=StockMovement.MovementType.EXPIRY_RETURN,
-        qty_change=-qty_base, reference_id=note.pk, reference_type="PurchaseReturn",
+        qty_change=-quantity, reference_id=note.pk, reference_type="PurchaseReturn",
         reference_number=note.debit_note_number,
     )
     note.status = PurchaseReturn.Status.FINAL

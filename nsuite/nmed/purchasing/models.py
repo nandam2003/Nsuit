@@ -100,11 +100,6 @@ class PurchaseItem(TenantModel):
     One line of a PurchaseInvoice. All amounts snapshotted at posting time.
     """
 
-    class BillingUnit(models.TextChoices):
-        BOX = "BOX", "Box / Carton"
-        STRIP = "STRIP", "Strip / Sheet"
-        UNIT = "UNIT", "Unit (Tablet/Capsule/ml)"
-
     invoice = models.ForeignKey(
         PurchaseInvoice,
         on_delete=models.CASCADE,
@@ -124,18 +119,14 @@ class PurchaseItem(TenantModel):
     mfr_code = models.CharField(max_length=15)
     hsn_code = models.CharField(max_length=12, blank=True)
     pack_display = models.CharField(max_length=30, blank=True)
+    unit_label = models.CharField(max_length=30, blank=True, default="")
     batch_number = models.CharField(max_length=50)
     expiry_date = models.DateField()
     mrp = models.DecimalField(max_digits=10, decimal_places=2)
 
     # Quantities
-    billing_unit = models.CharField(
-        max_length=10,
-        choices=BillingUnit.choices,
-        default=BillingUnit.STRIP,
-    )
-    qty = models.PositiveIntegerField(help_text="Billed qty in billing_unit")
-    free_qty = models.PositiveIntegerField(default=0, help_text="Free/scheme qty in billing_unit")
+    qty = models.PositiveIntegerField(help_text="Billed qty")
+    free_qty = models.PositiveIntegerField(default=0, help_text="Free/scheme qty")
 
     # Rate is quoted in the convention selected on the invoice.
     purchase_rate = models.DecimalField(max_digits=10, decimal_places=4)
@@ -148,9 +139,9 @@ class PurchaseItem(TenantModel):
     igst_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     line_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
-    # Computed base units (stored for stock movement)
-    qty_in_base_units = models.PositiveIntegerField(default=0)
-    free_qty_in_base_units = models.PositiveIntegerField(default=0)
+    # Actual units unpacked onto Batch (equals qty/free_qty for standard items, multiplied for composites)
+    unpacked_qty = models.PositiveIntegerField(default=0)
+    unpacked_free_qty = models.PositiveIntegerField(default=0)
 
     class Meta:
         verbose_name = "Purchase Item"
@@ -160,7 +151,7 @@ class PurchaseItem(TenantModel):
 
     @property
     def billing_unit_label(self):
-        return self.batch.product.unit_label(self.billing_unit) if self.batch_id else self.get_billing_unit_display()
+        return self.unit_label or "Unit"
 
 
 class PurchaseReturn(TenantModel):
@@ -239,11 +230,11 @@ class PurchaseReturnItem(TenantModel):
     batch_number = models.CharField(max_length=50)
     expiry_date = models.DateField()
 
-    billing_unit = models.CharField(max_length=10, default="STRIP")
+    unit_label = models.CharField(max_length=30, blank=True, default="")
     qty = models.PositiveIntegerField()
-    qty_in_base_units = models.PositiveIntegerField(default=0)
+    unpacked_qty = models.PositiveIntegerField(default=0)
     free_qty = models.PositiveIntegerField(default=0)
-    free_qty_in_base_units = models.PositiveIntegerField(default=0)
+    unpacked_free_qty = models.PositiveIntegerField(default=0)
 
     purchase_rate = models.DecimalField(max_digits=10, decimal_places=4)
     taxable_value = models.DecimalField(max_digits=12, decimal_places=2, default=0)
@@ -258,4 +249,4 @@ class PurchaseReturnItem(TenantModel):
 
     @property
     def billing_unit_label(self):
-        return self.batch.product.unit_label(self.billing_unit)
+        return self.unit_label or "Unit"

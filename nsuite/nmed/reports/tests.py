@@ -2,10 +2,12 @@ import csv
 from datetime import date
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.http import QueryDict
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from nsuite_core.context import clear_tenant_context, set_current_tenant
 
@@ -22,6 +24,29 @@ from nmed.purchasing.services import PurchaseLine, receive_purchase
 
 def rows(response):
     return list(csv.DictReader(StringIO(response.content.decode("utf-8-sig"))))
+
+
+class PnlPeriodTests(SimpleTestCase):
+    def test_preset_boundaries_including_financial_year_rollover(self):
+        from nmed.reports.views import _pnl_range
+
+        with patch("django.utils.timezone.localdate", return_value=date(2027, 2, 15)):
+            expected = {
+                "3m": (date(2026, 12, 1), date(2027, 2, 15)),
+                "6m": (date(2026, 9, 1), date(2027, 2, 15)),
+                "12m": (date(2026, 3, 1), date(2027, 2, 15)),
+                "fy": (date(2026, 4, 1), date(2027, 2, 15)),
+                "q1": (date(2026, 4, 1), date(2026, 6, 30)),
+                "q2": (date(2026, 7, 1), date(2026, 9, 30)),
+                "q3": (date(2026, 10, 1), date(2026, 12, 31)),
+                "q4": (date(2027, 1, 1), date(2027, 3, 31)),
+            }
+            for period, dates in expected.items():
+                with self.subTest(period=period):
+                    self.assertEqual(_pnl_range(QueryDict(f"period={period}")), (period, *dates))
+        with patch("django.utils.timezone.localdate", return_value=date(2028, 4, 1)):
+            self.assertEqual(_pnl_range(QueryDict("period=fy")), ("fy", date(2028, 4, 1), date(2028, 4, 1)))
+            self.assertEqual(_pnl_range(QueryDict("period=q4")), ("q4", date(2029, 1, 1), date(2029, 3, 31)))
 
 
 class ReportTests(TestCase):
@@ -45,8 +70,8 @@ class ReportTests(TestCase):
             invoice_type="TAX_INVOICE", payment_mode="CREDIT",
             lines=[PurchaseLine(
                 product_id=self.product.pk, batch_number="P", expiry_date=date(2030, 8, 31),
-                mrp=Decimal("100"), quantity=1, free_quantity=0, unit="UNIT",
-                rate=Decimal("10"), sale_rate=Decimal("6"), discount_pct=Decimal("0"),
+                mrp=Decimal("100"), quantity=1, free_quantity=0,
+                rate=Decimal("10"), sale_rate=Decimal("60"), discount_pct=Decimal("0"),
                 gst_rate=Decimal("12"),
             )],
         )
@@ -64,18 +89,18 @@ class ReportTests(TestCase):
         result = rows(self.client.get(reverse("stock_valuation")))
         original = next(row for row in result if row["Batch"] == "'@ABC")
         self.assertEqual(original["Product"], "'=UNSAFE")
-        self.assertEqual(original["Quantity (base units)"], "390")
+        self.assertEqual(original["Quantity"], "39")
         self.assertEqual(original["Cost value"], "1170.00")
         self.assertEqual(original["MRP value"], "3900.00")
 
     def test_stock_valuation_includes_return_holding_separately(self):
         QuarantinedStock.unscoped_objects.create(
-            tenant=self.tenant, batch=self.batch, quantity=40, source_return_item_id=uuid4()
+            tenant=self.tenant, batch=self.batch, quantity=4, source_return_item_id=uuid4()
         )
         self.client.force_login(self.accountant)
         result = rows(self.client.get(reverse("stock_valuation")))
         held = next(row for row in result if row["Quarantined"] == "Return holding")
-        self.assertEqual((held["Quantity (base units)"], held["Cost value"]), ("40", "120.00"))
+        self.assertEqual((held["Quantity"], held["Cost value"]), ("4", "120.00"))
 
     def test_registers_and_hsn_include_only_requested_month(self):
         self.client.force_login(self.accountant)
@@ -109,7 +134,7 @@ class ReportTests(TestCase):
         self.customer.gstin = ""
         self.customer.save()
         line = SalesLine(
-            batch_id=self.batch.pk, quantity=1, free_quantity=0, unit="UNIT",
+            product_id=self.batch.product_id, batch_id=self.batch.pk, quantity=1, free_quantity=0,
             rate=Decimal("100"), discount_pct=Decimal("0"),
         )
         post_sale(
@@ -190,7 +215,110 @@ class ReportTests(TestCase):
         self.assertEqual(bad_json.status_code, 200)
         self.assertEqual(len(bad_json.json()["data"]), 12)
 
-        csv_rows = rows(self.client.get(reverse("pnl_csv")))
-        self.assertEqual(len(csv_rows), 12)
+        csv_rows = rows(self.client.get(reverse("pnl_csv"), {"start": "2026-11-01", "end": "2026-11-30"}))
+        self.assertEqual(len(csv_rows), 1)
         nov = next(r for r in csv_rows if r["Period"] == "Nov 2026")
-        self.assertEqual((nov["Revenue (Taxable)"], nov["COGS (Taxable)"], nov["Gross Profit"]), ("315.00", "0.00", "315.00"))
+        self.assertEqual((nov["Net sales (taxable)"], nov["Net purchases (taxable)"], nov["Sales less purchases"]), ("315.00", "0.00", "315.00"))
+
+    def test_pnl_selected_dates_returns_and_export_match(self):
+        set_current_tenant(str(self.tenant.pk))
+        item = SalesItem.objects.get(invoice=self.invoice)
+        post_sales_return(
+            submission_key=uuid4(), invoice_id=self.invoice.pk, return_date=date(2026, 11, 29),
+            reason="", lines=[ReturnLine(item.pk, 3, 0, False)],
+        )
+        purchase_item = PurchaseItem.objects.get()
+        post_purchase_return(
+            submission_key=uuid4(), invoice_id=purchase_item.invoice_id, return_date=date(2026, 11, 29),
+            reason="EXCESS", notes="", lines=[PurchaseReturnLine(purchase_item.pk, 1, 0)],
+        )
+        clear_tenant_context()
+        self.client.force_login(self.accountant)
+        dates = {"start": "2026-11-28", "end": "2026-12-01"}
+        report = self.client.get(reverse("pnl_report"), dates)
+        self.assertEqual(report.status_code, 200)
+        summary = report.context["summary"]
+        self.assertEqual(
+            (summary.sales_taxable, summary.sales_returns, summary.purchase_taxable, summary.purchase_returns),
+            (Decimal("450"), Decimal("135"), Decimal("10"), Decimal("10")),
+        )
+        self.assertEqual((summary.revenue, summary.cogs, summary.gross_profit), (Decimal("315"), Decimal("0"), Decimal("315")))
+        self.assertEqual([row.label for row in report.context["months"]], ["Nov 2026", "Dec 2026"])
+        self.assertContains(report, "Not an accounting profit calculation")
+        self.assertContains(report, "start=2026-11-28&amp;end=2026-12-01")
+        csv_rows = rows(self.client.get(reverse("pnl_csv"), dates))
+        self.assertEqual((csv_rows[0]["From"], csv_rows[0]["To"]), ("2026-11-28", "2026-11-30"))
+        self.assertEqual((csv_rows[1]["From"], csv_rows[1]["To"]), ("2026-12-01", "2026-12-01"))
+        self.assertEqual(csv_rows[0]["Net sales (taxable)"], "315.00")
+
+        one_day = self.client.get(reverse("pnl_report"), {"start": "2026-11-29", "end": "2026-11-29"})
+        summary = one_day.context["summary"]
+        self.assertEqual((summary.revenue, summary.cogs, summary.gross_profit), (Decimal("-135"), Decimal("-10"), Decimal("-125")))
+        self.assertIsNone(summary.profit_pct)
+        self.assertEqual(rows(self.client.get(reverse("pnl_csv"), {"start": "2026-11-29", "end": "2026-11-29"}))[0]["Difference / sales %"], "")
+
+    def test_pnl_range_validation_and_tenant_isolation(self):
+        self.client.force_login(self.accountant)
+        for dates in (
+            {"start": "2026-11-01"}, {"start": "", "end": ""},
+            {"start": "bad", "end": "2026-11-30"},
+            {"start": "2026-02-30", "end": "2026-03-01"},
+            {"start": "2026-12-01", "end": "2026-11-01"},
+            {"start": "2024-01-01", "end": "2026-01-01"},
+        ):
+            for name in ("pnl_report", "pnl_csv"):
+                with self.subTest(dates=dates, endpoint=name):
+                    self.assertEqual(self.client.get(reverse(name), dates).status_code, 400)
+        other, _, _, _, _ = sale_fixtures()
+        user = get_user_model().objects.create_user(username="other-pnl", tenant=other, role="ACCOUNTANT")
+        self.client.force_login(user)
+        dates = {"start": "2026-11-28", "end": "2026-11-28"}
+        response = self.client.get(reverse("pnl_report"), dates)
+        self.assertEqual(response.context["summary"].revenue, Decimal("0"))
+        self.assertEqual(rows(self.client.get(reverse("pnl_csv"), dates))[0]["Net sales (taxable)"], "0.00")
+
+    @patch("django.utils.timezone.localdate", return_value=date(2026, 11, 27))
+    def test_pnl_default_period_ends_today(self, localdate):
+        self.client.force_login(self.accountant)
+        report = self.client.get(reverse("pnl_report"))
+        self.assertEqual((report.context["start"], report.context["end"]), (date(2025, 12, 1), date(2026, 11, 27)))
+        self.assertEqual(report.context["summary"].revenue, Decimal("0"))
+        self.assertEqual(report.context["months"][-1].revenue, Decimal("0"))
+        self.assertEqual(self.client.get(reverse("pnl_json"), {"months": 1}).json()["data"][0]["revenue"], 0)
+        self.assertEqual(rows(self.client.get(reverse("pnl_csv")))[-1]["To"], "2026-11-27")
+
+    @patch("django.utils.timezone.localdate", return_value=date(2026, 11, 30))
+    def test_pnl_preset_persistence_and_dashboard_data(self, localdate):
+        self.client.force_login(self.accountant)
+        report_url = reverse("pnl_report")
+        response = self.client.get(report_url, {"period": "q3"})
+        self.assertEqual((response.context["start"], response.context["end"]), (date(2026, 10, 1), date(2026, 12, 31)))
+        self.assertEqual(self.client.get(report_url).context["period"], "q3")
+        data = self.client.get(reverse("pnl_json"), {"period": "q3"}).json()
+        self.assertEqual((data["start"], data["end"]), ("2026-10-01", "2026-12-31"))
+        self.assertEqual(data["summary"]["difference"], 440)
+        self.assertEqual(len(data["data"]), 3)
+        custom = {"period": "custom", "start": "2026-11-28", "end": "2026-11-28"}
+        self.client.get(report_url, custom)
+        restored = self.client.get(report_url)
+        self.assertEqual((restored.context["period"], restored.context["start"], restored.context["end"]), ("custom", date(2026, 11, 28), date(2026, 11, 28)))
+        self.assertEqual(self.client.get(reverse("pnl_json"), custom).status_code, 400)
+        self.assertEqual(self.client.get(report_url, {"period": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.get(report_url).context["period"], "custom")
+        self.assertEqual(self.client.get(report_url, {"period": "12m"}).context["period"], "12m")
+        self.assertEqual(self.client.get(report_url).context["period"], "12m")
+
+    def test_pnl_saved_rolling_period_updates_with_today(self):
+        self.client.force_login(self.accountant)
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 11, 30)):
+            self.client.get(reverse("pnl_report"), {"period": "3m"})
+        with patch("django.utils.timezone.localdate", return_value=date(2026, 12, 1)):
+            report = self.client.get(reverse("pnl_report"))
+        self.assertEqual((report.context["start"], report.context["end"]), (date(2026, 10, 1), date(2026, 12, 1)))
+
+    def test_pnl_persisted_preference_is_scoped_to_user_and_tenant(self):
+        self.client.force_login(self.accountant)
+        self.client.get(reverse("pnl_report"), {"period": "q1"})
+        other = get_user_model().objects.create_user(username="another-accountant", role="ACCOUNTANT", tenant=self.tenant)
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(reverse("pnl_report")).context["period"], "12m")

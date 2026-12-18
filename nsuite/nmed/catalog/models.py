@@ -1,12 +1,17 @@
 """
-nmed.catalog – Manufacturer, HSN Code, Product.
+nmed.catalog – Manufacturer, HSN Code, Product, ProductComponent.
 
-Products have a 3-level unit hierarchy:
-  outer_pack (Box) → middle_pack (Strip/Sheet) → base_unit (Tablet/Capsule/ml)
+Standard Item (Product, is_composite=False):
+  Represents the exact unit you stock, buy, and sell (e.g., "Paracetamol 650 Strip").
+  Batch.current_qty, purchase_rate, sale_rate, and mrp are all in this product's unit.
 
-Stock is tracked and billed in any of these three units.
-Conversion factors define how many strips per box and units per strip.
+Composite Item (Product, is_composite=True):
+  A pack, box, or bundle built from standard items via ProductComponent
+  (e.g., "Paracetamol 650 Box" -> 10 x "Paracetamol 650 Strip").
+  - Purchasing a single-component composite unpacks on receipt into the component's Batch.
+  - Selling a composite deducts component quantities from the underlying component Batches.
 """
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 from nsuite_core.models import TenantModel
@@ -73,21 +78,8 @@ class Product(TenantModel):
     """
     A medicine / pharmaceutical product.
 
-    Unit Hierarchy (approved):
-      outer_pack_label  → Box / Carton (e.g., "Box of 10 strips")
-      strips_per_box    → 10 (strips/sheets in one box)
-      middle_pack_label → Strip / Sheet / Blister (e.g., "Strip of 10")
-      units_per_strip   → 10 (tablets/capsules per strip)
-      base_unit_label   → Tablet / Capsule / ml / g
-
-    Stock in Batch is stored in BASE UNITS (smallest unit).
-    When billing, the operator selects the billing_unit; the system converts to base units.
-
-    Example: "Paracetamol 500mg Strip"
-      outer_pack_label = "Box"      strips_per_box = 10
-      middle_pack_label = "Strip"   units_per_strip = 10
-      base_unit_label = "Tablet"
-      → 1 Box = 100 Tablets; 1 Strip = 10 Tablets
+    Standard items (is_composite=False) are stocked directly in Batch.
+    Composite items (is_composite=True) define their bill-of-materials via ProductComponent.
     """
 
     class ScheduleType(models.TextChoices):
@@ -125,44 +117,29 @@ class Product(TenantModel):
         default=ScheduleType.GENERAL,
     )
 
-    # Unit hierarchy
-    base_unit_label = models.CharField(
+    # Optional descriptive unit & pack labels (for display/printing only; no stock math)
+    unit_label = models.CharField(
         max_length=30,
-        default="Tablet",
-        help_text="Smallest unit: Tablet, Capsule, ml, g",
+        blank=True,
+        default="",
+        help_text="Optional unit label for bills & stock (e.g., Strip, Tablet, Bottle, Box)",
     )
-    units_per_strip = models.PositiveIntegerField(
-        default=10,
-        validators=[MinValueValidator(1)],
-        help_text="How many base units (tablets) in one strip/sheet",
-    )
-    middle_pack_label = models.CharField(
-        max_length=30,
-        default="Strip",
-        help_text="Middle packaging: Strip, Sheet, Blister, Vial",
-    )
-    strips_per_box = models.PositiveIntegerField(
-        default=1,
-        validators=[MinValueValidator(1)],
-        help_text="How many strips in one outer box. Set 1 if product has no outer box.",
-    )
-    outer_pack_label = models.CharField(
-        max_length=30,
-        default="Box",
-        help_text="Outer packaging label: Box, Carton, Bottle",
-    )
-
-    # For the bill PACK column (descriptive display only, e.g., "10's", "1×10", "100ml")
     pack_display = models.CharField(
         max_length=30,
         blank=True,
-        help_text="PACK column display on invoice, e.g. \"10's\" or \"1x10x10\"",
+        help_text="PACK column display on invoice, e.g. \"10's\" or \"100ml\"",
     )
 
-    # Stock alert
+    # Composite item flag
+    is_composite = models.BooleanField(
+        default=False,
+        help_text="If checked, this item is a pack/bundle built from standard items.",
+    )
+
+    # Stock alert (applies to standard items)
     min_stock_level = models.PositiveIntegerField(
         default=0,
-        help_text="Low-stock alert threshold (in base units)",
+        help_text="Low-stock alert threshold",
     )
 
     is_active = models.BooleanField(default=True)
@@ -183,36 +160,57 @@ class Product(TenantModel):
         """Return the required product GST rate, including an explicit zero rate."""
         return self.gst_rate
 
-    def units_in_box(self) -> int:
-        """Total base units in one outer box."""
-        return self.strips_per_box * self.units_per_strip
+    @property
+    def display_unit(self) -> str:
+        return self.unit_label or "Unit"
 
-    def unit_label(self, unit: str) -> str:
-        from .units import product_unit_label
 
-        return product_unit_label(self, unit, fallback=self.base_unit_label)
+class ProductComponent(TenantModel):
+    """
+    One component line of a composite Product.
+    Example: Paracetamol 650 Box (parent) -> 10 x Paracetamol 650 Strip (component).
+    """
 
-    def to_base_units(self, qty: int, unit: str) -> int:
-        """
-        Convert a billed quantity to base units.
+    parent = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="components",
+    )
+    component = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name="used_in_composites",
+    )
+    quantity = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="Number of component units in 1 unit of the composite item",
+    )
 
-        unit options: 'BOX', 'STRIP', 'UNIT'
-        """
-        if unit == "BOX":
-            return qty * self.units_in_box()
-        if unit == "STRIP":
-            return qty * self.units_per_strip
-        return qty  # already in base units
+    class Meta:
+        verbose_name = "Product Component"
+        verbose_name_plural = "Product Components"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "parent", "component"],
+                name="unique_component_per_composite",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="positive_component_quantity",
+            ),
+        ]
 
-    def from_base_units(self, base_qty: int, unit: str) -> tuple[int, int]:
-        """
-        Convert base units back to (qty, remainder) in given unit.
-        Returns (qty_in_unit, leftover_base_units).
-        """
-        if unit == "BOX":
-            per = self.units_in_box()
-        elif unit == "STRIP":
-            per = self.units_per_strip
-        else:
-            per = 1
-        return base_qty // per, base_qty % per
+    def __str__(self):
+        return f"{self.parent.name} → {self.quantity} × {self.component.name}"
+
+    def clean(self):
+        super().clean()
+        if self.parent_id and self.component_id:
+            if self.parent_id == self.component_id:
+                raise ValidationError("A product cannot be a component of itself.")
+            if self.parent.tenant_id != self.component.tenant_id:
+                raise ValidationError("Component must belong to the same organization.")
+            if not self.parent.is_composite:
+                raise ValidationError("Components can only be attached to a composite product.")
+            if self.component.is_composite:
+                raise ValidationError("A composite product cannot contain another composite product.")

@@ -55,14 +55,14 @@ class SalesReturnTests(TestCase):
         })
         self.assertEqual(first.net_amount + second.net_amount, self.invoice.net_amount)
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 420)
+        self.assertEqual(self.batch.current_qty, 42)
         held = QuarantinedStock.objects.get()
-        self.assertEqual(held.quantity, 80)
+        self.assertEqual(held.quantity, 8)
         self.assertEqual(PartyLedgerEntry.objects.last().running_balance, Decimal("0"))
         release_quarantined_stock(held.pk)
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 500)
-        self.assertEqual(list(StockMovement.objects.values_list("qty_change", flat=True)), [-110, 30, 0, 80])
+        self.assertEqual(self.batch.current_qty, 50)
+        self.assertEqual(list(StockMovement.objects.values_list("qty_change", flat=True)), [-11, 3, 0, 8])
         with self.assertRaises(ValidationError):
             release_quarantined_stock(held.pk)
 
@@ -75,7 +75,7 @@ class SalesReturnTests(TestCase):
                 **self.data, "submission_key": uuid4(), "lines": [ReturnLine(self.item.pk, 8, 0, False)],
             })
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 420)
+        self.assertEqual(self.batch.current_qty, 42)
         self.assertEqual(SalesReturn.objects.count(), 1)
 
     def test_expired_return_requires_quarantine_and_cannot_release(self):
@@ -129,7 +129,7 @@ class SalesReturnViewsTests(TestCase):
         note = SalesReturn.unscoped_objects.get()
         self.assertRedirects(response, reverse("sales_return_detail", args=[note.pk]))
         held = QuarantinedStock.unscoped_objects.get()
-        self.assertEqual(held.quantity, 40)
+        self.assertEqual(held.quantity, 4)
         self.assertContains(self.client.get(reverse("quarantined_stock_list")), "Medicine")
         self.assertEqual(self.client.post(reverse("quarantine_release", args=[held.pk])).status_code, 403)
         self.client.force_login(self.admin)
@@ -137,7 +137,7 @@ class SalesReturnViewsTests(TestCase):
         held.refresh_from_db()
         self.assertIsNotNone(held.released_at)
         self.batch.refresh_from_db()
-        self.assertEqual(self.batch.current_qty, 430)
+        self.assertEqual(self.batch.current_qty, 43)
 
     def test_cannot_return_other_agency_invoice(self):
         other, _, _, _, _ = sale_fixtures()
@@ -214,4 +214,4 @@ class ReturnConcurrencyTests(TransactionTestCase):
             results = list(executor.map(lambda _: return_item(), range(2)))
         self.assertCountEqual(results, ["posted", "rejected"])
         batch.refresh_from_db()
-        self.assertEqual(batch.current_qty, 460)
+        self.assertEqual(batch.current_qty, 46)

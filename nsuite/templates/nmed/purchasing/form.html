@@ -63,6 +63,7 @@
           <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
         </div>
         <div class="form-row">{{ line.as_p }}</div>
+        <div class="composite-unpack-hint text-sm text-muted"></div>
       </div>
       {% endfor %}
     </div>
@@ -74,6 +75,7 @@
           <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
         </div>
         <div class="form-row">{{ formset.empty_form.as_p }}</div>
+        <div class="composite-unpack-hint text-sm text-muted"></div>
       </div>
     </template>
     <div class="text-sm text-muted mt-1">At least one item is required.</div>
@@ -117,15 +119,25 @@
     addLine.disabled = rows.length >= 100;
   }
 
-  function updateUnitLabels(fieldset) {
+  function updateCompositeHint(fieldset) {
     const product = fieldset.querySelector("select[name$='-product']");
-    const unit = fieldset.querySelector("select[name$='-unit']");
-    if (!product || !unit) return;
+    const hint = fieldset.querySelector(".composite-unpack-hint");
+    if (!product || !hint) return;
     const sel = product.selectedOptions[0];
-    const labels = { BOX: sel ? sel.dataset.outerUnit : "", STRIP: sel ? sel.dataset.middleUnit : "", UNIT: sel ? sel.dataset.baseUnit : "" };
-    for (const opt of unit.options) {
-      if (!opt.dataset.defaultLabel) opt.dataset.defaultLabel = opt.textContent;
-      opt.textContent = labels[opt.value] || opt.dataset.defaultLabel;
+    if (!sel || !sel.value) { hint.textContent = ""; return; }
+    if (sel.dataset.isComposite === "true") {
+      try {
+        const comps = JSON.parse(sel.dataset.components || "[]");
+        if (comps.length === 1) {
+          const c = comps[0];
+          hint.textContent = `Unpacks on receipt: each unit adds ${c.qty} × ${c.name} to its batch (rate & MRP divided by ${c.qty}).`;
+        } else {
+          hint.textContent = "Multi-component combos cannot be purchased directly; purchase individual component items.";
+        }
+      } catch (e) { hint.textContent = ""; }
+    } else {
+      const unit = sel.dataset.unitLabel;
+      hint.textContent = unit ? `Stocked directly in: ${unit}` : "";
     }
   }
 
@@ -133,12 +145,14 @@
     const count = Number(totalForms.value);
     purchaseLines.insertAdjacentHTML("beforeend", document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count)));
     updateLines();
-    updateUnitLabels(purchaseLines.lastElementChild);
+    updateCompositeHint(purchaseLines.lastElementChild);
     initProductSearch(purchaseLines.lastElementChild.querySelector("select[name$='-product']"));
   }
 
   addLine.addEventListener("click", appendLine);
-  purchaseLines.addEventListener("change", function (e) { if (e.target.name.endsWith("-product")) updateUnitLabels(e.target.closest(".item-fieldset")); });
+  purchaseLines.addEventListener("change", function (e) {
+    if (e.target.name.endsWith("-product")) updateCompositeHint(e.target.closest(".item-fieldset"));
+  });
   purchaseLines.addEventListener("click", function (e) {
     const btn = e.target.closest(".remove-line");
     if (!btn || btn.disabled) return;
@@ -150,7 +164,7 @@
   else {
     updateLines();
     purchaseLines.querySelectorAll(".item-fieldset").forEach(function (row) {
-      updateUnitLabels(row);
+      updateCompositeHint(row);
       initProductSearch(row.querySelector("select[name$='-product']"));
     });
   }

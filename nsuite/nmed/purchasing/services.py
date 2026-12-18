@@ -12,8 +12,7 @@ from nsuite_core.utils.dates import financial_year_for, fy_end, fy_start
 from nsuite_core.utils.money import round2, round4
 
 from nmed.billing.tax_service import calculate_purchase_line, round_invoice_total
-from nmed.catalog.models import Product
-from nmed.catalog.units import base_unit_sale_rate
+from nmed.catalog.models import Product, ProductComponent
 from nmed.inventory.models import Batch, StockMovement
 from nmed.ledger.models import PartyLedgerEntry
 from nmed.ledger.services import post_party_entry
@@ -31,7 +30,6 @@ class PurchaseLine:
     mrp: Decimal
     quantity: int
     free_quantity: int
-    unit: str
     rate: Decimal
     sale_rate: Decimal
     discount_pct: Decimal
@@ -89,14 +87,23 @@ def receive_purchase(
         raise ValidationError("This supplier invoice number has already been received in its financial year.")
 
     product_ids = {line.product_id for line in lines}
+    component_ids = set(
+        ProductComponent.objects.filter(parent_id__in=product_ids).values_list("component_id", flat=True)
+    )
+    all_product_ids = product_ids | component_ids
     products = {
         product.pk: product
-        for product in Product.objects.select_for_update().filter(
-            pk__in=product_ids, is_active=True
-        ).order_by("pk")
+        for product in Product.objects.select_for_update(of=("self",))
+        .select_related("manufacturer", "hsn")
+        .filter(pk__in=all_product_ids, is_active=True)
+        .order_by("pk")
     }
-    if len(products) != len(product_ids):
+    if not product_ids.issubset(products.keys()):
         raise ValidationError("One or more selected products are unavailable.")
+
+    components_by_parent: dict[UUID, list[ProductComponent]] = {}
+    for comp in ProductComponent.objects.filter(parent_id__in=product_ids).order_by("pk"):
+        components_by_parent.setdefault(comp.parent_id, []).append(comp)
 
     prepared = []
     for line in lines:
@@ -109,8 +116,6 @@ def receive_purchase(
             raise ValidationError("Batch number is required and must be at most 50 characters.")
         if not isinstance(line.expiry_date, date):
             raise ValidationError("A valid expiry date is required.")
-        if line.unit not in PurchaseItem.BillingUnit.values:
-            raise ValidationError("Invalid purchase unit.")
         if isinstance(line.free_quantity, bool) or not isinstance(line.free_quantity, int) or line.free_quantity < 0:
             raise ValidationError("Free quantity must be a non-negative integer.")
         for label, amount in (("MRP", line.mrp), ("Sale rate", line.sale_rate)):
@@ -130,19 +135,35 @@ def receive_purchase(
             )
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        qty_base = product.to_base_units(line.quantity, line.unit)
-        free_base = product.to_base_units(line.free_quantity, line.unit)
-        if qty_base <= 0 or free_base < 0:
-            raise ValidationError("Product unit conversion is invalid.")
-        units_per_selected = product.to_base_units(1, line.unit)
-        middle_mrp = line.mrp * product.units_per_strip / units_per_selected
-        if middle_mrp != round2(middle_mrp):
-            raise ValidationError("MRP must convert exactly to two decimal places per middle pack.")
-        middle_mrp = round2(middle_mrp)
-        base_sale_rate = base_unit_sale_rate(product, line.unit, line.sale_rate)
-        Batch._meta.get_field("mrp").clean(middle_mrp, None)
-        Batch._meta.get_field("sale_rate").clean(base_sale_rate, None)
-        prepared.append((line, product, amounts, qty_base, free_base, middle_mrp, base_sale_rate))
+
+        if product.is_composite:
+            comps = components_by_parent.get(product.pk, [])
+            if len(comps) != 1:
+                raise ValidationError(
+                    f"Composite item '{product.name}' has {len(comps)} components; "
+                    "only single-component packs can be purchased directly."
+                )
+            comp = comps[0]
+            stock_product = products.get(comp.component_id)
+            if stock_product is None or stock_product.is_composite:
+                raise ValidationError(f"Component of '{product.name}' is unavailable or inactive.")
+            pack_mult = comp.quantity
+            unpacked_qty = line.quantity * pack_mult
+            unpacked_free = line.free_quantity * pack_mult
+            unit_mrp = round2(line.mrp / pack_mult)
+            unit_sale_rate = round4(line.sale_rate / pack_mult)
+            if line.sale_rate > 0 and unit_sale_rate == 0:
+                raise ValidationError("Sale rate is too small to represent per component unit.")
+        else:
+            stock_product = product
+            unpacked_qty = line.quantity
+            unpacked_free = line.free_quantity
+            unit_mrp = round2(line.mrp)
+            unit_sale_rate = round4(line.sale_rate)
+
+        Batch._meta.get_field("mrp").clean(unit_mrp, None)
+        Batch._meta.get_field("sale_rate").clean(unit_sale_rate, None)
+        prepared.append((line, product, stock_product, amounts, unpacked_qty, unpacked_free, unit_mrp, unit_sale_rate))
 
     year = financial_year_for(bill_date)
     sequence, _ = InvoiceSequence.objects.get_or_create(
@@ -157,14 +178,14 @@ def receive_purchase(
     number = f"{sequence.prefix}-{year}-{sequence.last_number:04d}"
 
     totals = {
-        "gross_amount": sum((a.gross for _, _, a, *_ in prepared), Decimal("0")),
-        "total_discount": sum((a.discount for _, _, a, *_ in prepared), Decimal("0")),
-        "taxable_amount": sum((a.taxable for _, _, a, *_ in prepared), Decimal("0")),
-        "cgst_amount": sum((a.cgst for _, _, a, *_ in prepared), Decimal("0")),
-        "sgst_amount": sum((a.sgst for _, _, a, *_ in prepared), Decimal("0")),
-        "igst_amount": sum((a.igst for _, _, a, *_ in prepared), Decimal("0")),
+        "gross_amount": sum((a.gross for _, _, _, a, *_ in prepared), Decimal("0")),
+        "total_discount": sum((a.discount for _, _, _, a, *_ in prepared), Decimal("0")),
+        "taxable_amount": sum((a.taxable for _, _, _, a, *_ in prepared), Decimal("0")),
+        "cgst_amount": sum((a.cgst for _, _, _, a, *_ in prepared), Decimal("0")),
+        "sgst_amount": sum((a.sgst for _, _, _, a, *_ in prepared), Decimal("0")),
+        "igst_amount": sum((a.igst for _, _, _, a, *_ in prepared), Decimal("0")),
     }
-    subtotal = sum((a.total for _, _, a, *_ in prepared), Decimal("0")) + freight + adjustment
+    subtotal = sum((a.total for _, _, _, a, *_ in prepared), Decimal("0")) + freight + adjustment
     if subtotal < 0:
         raise ValidationError("Purchase total cannot be negative.")
     net, round_off = round_invoice_total(subtotal)
@@ -180,32 +201,33 @@ def receive_purchase(
     invoice.full_clean()
     invoice.save()
 
-    for line, product, amounts, qty_base, free_base, middle_mrp, base_sale_rate in prepared:
+    for line, product, stock_product, amounts, unpacked_qty, unpacked_free, unit_mrp, unit_sale_rate in prepared:
         batch_number = line.batch_number.strip()
         batch = Batch.objects.select_for_update().filter(
-            product=product, batch_number=batch_number, mrp=middle_mrp
+            product=stock_product, batch_number=batch_number, mrp=unit_mrp
         ).first()
         if batch is None:
             batch = Batch(
-                tenant=tenant, product=product, batch_number=batch_number, expiry_date=line.expiry_date,
-                mrp=middle_mrp, purchase_rate=Decimal("0"), sale_rate=base_sale_rate, current_qty=0,
+                tenant=tenant, product=stock_product, batch_number=batch_number, expiry_date=line.expiry_date,
+                mrp=unit_mrp, purchase_rate=Decimal("0"), sale_rate=unit_sale_rate, current_qty=0,
             )
         elif batch.expiry_date != line.expiry_date:
             raise ValidationError("An existing batch has a different expiry date.")
-        added = qty_base + free_base
+        added = unpacked_qty + unpacked_free
         batch.purchase_rate = round4(
             (batch.purchase_rate * batch.current_qty + amounts.taxable) / (batch.current_qty + added)
         )
-        batch.sale_rate = base_sale_rate
+        batch.sale_rate = unit_sale_rate
         batch.current_qty += added
         batch.full_clean()
         batch.save()
         item = PurchaseItem(
             tenant=tenant, invoice=invoice, batch=batch, product_name=product.name,
             mfr_code=product.manufacturer.short_code, hsn_code=product.hsn.code if product.hsn_id else "",
-            pack_display=product.pack_display, batch_number=batch.batch_number, expiry_date=batch.expiry_date,
-            mrp=batch.mrp, billing_unit=line.unit, qty=line.quantity, free_qty=line.free_quantity,
-            qty_in_base_units=qty_base, free_qty_in_base_units=free_base, purchase_rate=line.rate,
+            pack_display=product.pack_display, unit_label=product.display_unit,
+            batch_number=batch.batch_number, expiry_date=batch.expiry_date,
+            mrp=round2(line.mrp), qty=line.quantity, free_qty=line.free_quantity,
+            unpacked_qty=unpacked_qty, unpacked_free_qty=unpacked_free, purchase_rate=line.rate,
             discount_pct=line.discount_pct, discount_amount=amounts.discount, taxable_value=amounts.taxable,
             gst_rate=amounts.gst_rate, cgst_amount=amounts.cgst, sgst_amount=amounts.sgst,
             igst_amount=amounts.igst, line_total=amounts.total,

@@ -7,7 +7,7 @@
   <div>
     {% if product %}
     <div class="page-header__title">{{ product.name }}</div>
-    <div class="page-header__sub">{{ product.manufacturer.name }} &middot; Total stock: {{ total_qty }} {{ product.base_unit_label }} &middot; Batches with stock, ordered by expiry</div>
+    <div class="page-header__sub">{{ product.manufacturer.name }} &middot; Total stock: {{ total_qty }} {{ product.display_unit }} &middot; Batches with stock, ordered by expiry</div>
     {% else %}
     <div class="page-header__title">Stock &amp; Batches</div>
     <div class="page-header__sub">All stock batches for this organization, ordered by expiry date</div>
@@ -58,7 +58,7 @@
       <thead>
         <tr>
           {% if not product %}<th>Product</th>{% endif %}<th>Batch</th><th>Expiry</th>
-          <th class="col-num">MRP</th><th class="col-num">Purchase rate<br><span class="text-muted">per base unit</span></th><th class="col-num">Sale rate<br><span class="text-muted">per base unit</span></th><th class="col-num">Stock</th>
+          <th class="col-num">MRP</th><th class="col-num">Purchase rate</th><th class="col-num">Sale rate</th><th class="col-num">Stock</th>
           <th>Status</th><th style="width:130px"></th>
         </tr>
       </thead>
@@ -71,7 +71,7 @@
           <td class="td-num">{{ batch.mrp }}</td>
           <td class="td-num">{{ batch.purchase_rate }}</td>
           <td class="td-num">{{ batch.sale_rate }}</td>
-          <td class="td-num" style="white-space:nowrap">{{ batch.current_qty }} <span class="text-muted">{{ batch.product.base_unit_label }}</span></td>
+          <td class="td-num" style="white-space:nowrap">{{ batch.current_qty }} <span class="text-muted">{{ batch.product.display_unit }}</span></td>
           <td>
             {% if batch.quarantine %}
             <span class="badge badge-blue">Quarantined</span>

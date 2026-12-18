@@ -12,25 +12,25 @@ from nsuite_core.snapshots import agency_snapshot, party_snapshot
 from nsuite_core.utils.dates import financial_year_for
 from nsuite_core.utils.money import round2
 
-from nmed.catalog.models import Product
+from nmed.catalog.models import Product, ProductComponent
 from nmed.inventory.models import Batch, StockMovement
 from nmed.ledger.models import PartyLedgerEntry
 from nmed.ledger.services import post_party_entry
 from nmed.parties.models import Party
 from nmed.tenants.models import InvoiceSequence, Tenant
 
-from .models import SalesInvoice, SalesItem
+from .models import SalesInvoice, SalesItem, SalesItemConsumption
 from .tax_service import SalesLineAmounts, calculate_sales_line, round_invoice_total
 
 
 @dataclass(frozen=True)
 class SalesLine:
-    batch_id: UUID
     quantity: int
     free_quantity: int
-    unit: str
     rate: Decimal
     discount_pct: Decimal
+    batch_id: UUID | None = None
+    product_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -140,62 +140,178 @@ def post_sale(
     if not customer.is_customer:
         raise ValidationError("The selected party is not a customer.")
 
-    ids = {line.batch_id for line in lines}
-    batch_products = dict(Batch.objects.filter(pk__in=ids).values_list("pk", "product_id"))
-    if len(batch_products) != len(ids):
-        raise ValidationError("One or more selected batches are unavailable.")
-    product_ids = set(batch_products.values())
-    products = {
-        product.pk: product
-        for product in Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk")
-    }
-    if len(products) != len(product_ids):
-        raise ValidationError("One or more selected products are unavailable.")
-    batches = {
-        batch.pk: batch
-        for batch in Batch.objects.select_for_update().filter(pk__in=ids).order_by("pk")
-    }
-    if len(batches) != len(ids):
+    batch_ids = {line.batch_id for line in lines if line.batch_id is not None}
+    batch_products = dict(Batch.objects.filter(pk__in=batch_ids).values_list("pk", "product_id"))
+    if len(batch_products) != len(batch_ids):
         raise ValidationError("One or more selected batches are unavailable.")
 
-    prepared = []
-    today = timezone.localdate()
+    explicit_product_ids = {line.product_id for line in lines if line.product_id is not None}
     for line in lines:
-        batch = batches[line.batch_id]
-        if batch.product_id != batch_products[line.batch_id]:
-            raise ValidationError("A batch product changed; retry the sale.")
-        product = products[batch.product_id]
-        if not product.is_active or batch.quarantine or batch.expiry_date < today:
-            raise ValidationError("An item is inactive, quarantined or expired.")
+        if line.product_id is None and line.batch_id is None:
+            raise ValidationError("Each sales line must specify a product or batch.")
+
+    direct_product_ids = explicit_product_ids | set(batch_products.values())
+    component_ids = set(
+        ProductComponent.objects.filter(parent_id__in=direct_product_ids).values_list("component_id", flat=True)
+    )
+    all_product_ids = direct_product_ids | component_ids
+    products = {
+        product.pk: product
+        for product in Product.objects.select_for_update(of=("self",))
+        .select_related("manufacturer", "hsn")
+        .filter(pk__in=all_product_ids)
+        .order_by("pk")
+    }
+    if not direct_product_ids.issubset(products.keys()):
+        raise ValidationError("One or more selected products are unavailable.")
+
+    components_by_parent: dict[UUID, list[ProductComponent]] = {}
+    for comp in ProductComponent.objects.filter(parent_id__in=direct_product_ids).order_by("pk"):
+        components_by_parent.setdefault(comp.parent_id, []).append(comp)
+
+    today = timezone.localdate()
+    fefo_product_ids = {
+        comp.component_id
+        for pid, comps in components_by_parent.items()
+        if len(comps) > 1
+        for comp in comps
+    }
+    from django.db.models import Q
+
+    batch_query = Q(pk__in=batch_ids)
+    if fefo_product_ids:
+        batch_query |= Q(
+            product_id__in=fefo_product_ids,
+            current_qty__gt=0,
+            quarantine=False,
+            expiry_date__gte=today,
+        )
+    locked_batches = list(Batch.objects.select_for_update().filter(batch_query).order_by("pk"))
+    batches = {batch.pk: batch for batch in locked_batches}
+    if len(batch_ids - batches.keys()) > 0:
+        raise ValidationError("One or more selected batches are unavailable.")
+
+    fefo_batches_by_product: dict[UUID, list[Batch]] = {}
+    for batch in sorted(locked_batches, key=lambda b: (b.expiry_date, b.batch_number, str(b.pk))):
+        if batch.current_qty > 0 and not batch.quarantine and batch.expiry_date >= today:
+            fefo_batches_by_product.setdefault(batch.product_id, []).append(batch)
+
+    prepared = []
+    modified_batches: dict[UUID, Batch] = {}
+    for line in lines:
+        if isinstance(line.free_quantity, bool) or not isinstance(line.free_quantity, int) or line.free_quantity < 0:
+            raise ValidationError("Free quantity must be a non-negative integer.")
+        if isinstance(line.quantity, bool) or not isinstance(line.quantity, int) or line.quantity <= 0:
+            raise ValidationError("Quantity must be a positive integer.")
+
+        if line.product_id is not None:
+            product = products[line.product_id]
+        else:
+            product = products[batch_products[line.batch_id]]
+
+        if not product.is_active:
+            raise ValidationError(f"Product '{product.name}' is inactive.")
         if product.manufacturer.tenant_id != tenant.pk or (
             product.hsn_id and product.hsn.tenant_id != tenant.pk
         ):
             raise ValidationError("A product has a cross-agency manufacturer or HSN.")
-        if line.unit not in SalesItem.BillingUnit.values:
-            raise ValidationError("Invalid billing unit.")
-        if isinstance(line.free_quantity, bool) or not isinstance(line.free_quantity, int) or line.free_quantity < 0:
-            raise ValidationError("Free quantity must be a non-negative integer.")
+
         try:
             amounts = calculate_sales_line(
-                qty=line.quantity, rate=line.rate, discount_pct=line.discount_pct,
-                gst_rate=product.gst_rate, invoice_type=invoice_type,
-                seller_state=tenant.state_code, buyer_state=customer.state_code,
+                qty=line.quantity,
+                rate=line.rate,
+                discount_pct=line.discount_pct,
+                gst_rate=product.gst_rate,
+                invoice_type=invoice_type,
+                seller_state=tenant.state_code,
+                buyer_state=customer.state_code,
                 buyer_gstin=customer.gstin,
             )
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        qty_base = product.to_base_units(line.quantity, line.unit)
-        free_base = product.to_base_units(line.free_quantity, line.unit)
-        if qty_base <= 0 or free_base < 0:
-            raise ValidationError("Product unit conversion is invalid.")
-        if batch.current_qty < qty_base + free_base:
-            raise ValidationError(f"Insufficient stock for batch {batch.batch_number}.")
-        batch.current_qty -= qty_base + free_base
-        prepared.append((line, product, batch, amounts, qty_base, free_base))
+
+        consumptions: list[tuple[Batch, int]] = []
+        if not product.is_composite:
+            if line.batch_id is None:
+                raise ValidationError(f"Select a batch for '{product.name}'.")
+            batch = batches[line.batch_id]
+            if batch.product_id != product.pk:
+                raise ValidationError(f"Selected batch does not belong to '{product.name}'.")
+            if batch.quarantine or batch.expiry_date < today:
+                raise ValidationError("An item is quarantined or expired.")
+            total_needed = line.quantity + line.free_quantity
+            if batch.current_qty < total_needed:
+                raise ValidationError(f"Insufficient stock for batch {batch.batch_number}.")
+            batch.current_qty -= total_needed
+            modified_batches[batch.pk] = batch
+            consumptions.append((batch, total_needed))
+            unpacked_qty = line.quantity
+            unpacked_free = line.free_quantity
+            snap_batch = batch
+            snap_batch_no = batch.batch_number
+            snap_expiry = batch.expiry_date
+            snap_mrp = batch.mrp
+        else:
+            comps = components_by_parent.get(product.pk, [])
+            if not comps:
+                raise ValidationError(f"Composite item '{product.name}' has no components configured.")
+            if len(comps) == 1:
+                comp = comps[0]
+                comp_product = products[comp.component_id]
+                if not comp_product.is_active or comp_product.is_composite:
+                    raise ValidationError(f"Component '{comp_product.name}' is unavailable.")
+                if line.batch_id is None:
+                    raise ValidationError(f"Select a batch of '{comp_product.name}' for '{product.name}'.")
+                batch = batches[line.batch_id]
+                if batch.product_id != comp.component_id:
+                    raise ValidationError(f"Selected batch does not belong to '{comp_product.name}'.")
+                if batch.quarantine or batch.expiry_date < today:
+                    raise ValidationError("An item is quarantined or expired.")
+                unpacked_qty = line.quantity * comp.quantity
+                unpacked_free = line.free_quantity * comp.quantity
+                total_needed = unpacked_qty + unpacked_free
+                if batch.current_qty < total_needed:
+                    raise ValidationError(f"Insufficient stock for batch {batch.batch_number}.")
+                batch.current_qty -= total_needed
+                modified_batches[batch.pk] = batch
+                consumptions.append((batch, total_needed))
+                snap_batch = batch
+                snap_batch_no = batch.batch_number
+                snap_expiry = batch.expiry_date
+                snap_mrp = batch.mrp * comp.quantity
+            else:
+                total_packs = line.quantity + line.free_quantity
+                for comp in comps:
+                    comp_product = products[comp.component_id]
+                    if not comp_product.is_active or comp_product.is_composite:
+                        raise ValidationError(f"Component '{comp_product.name}' is unavailable.")
+                    needed = total_packs * comp.quantity
+                    for batch in fefo_batches_by_product.get(comp.component_id, []):
+                        if needed <= 0:
+                            break
+                        if batch.current_qty <= 0:
+                            continue
+                        take = min(batch.current_qty, needed)
+                        batch.current_qty -= take
+                        needed -= take
+                        modified_batches[batch.pk] = batch
+                        consumptions.append((batch, take))
+                    if needed > 0:
+                        raise ValidationError(f"Insufficient stock for component '{comp_product.name}'.")
+                unpacked_qty = line.quantity
+                unpacked_free = line.free_quantity
+                snap_batch = None
+                snap_batch_no = "KIT"
+                snap_expiry = min(b.expiry_date for b, _ in consumptions)
+                snap_mrp = Decimal("0.00")
+
+        prepared.append(
+            (line, product, amounts, consumptions, unpacked_qty, unpacked_free, snap_batch, snap_batch_no, snap_expiry, snap_mrp)
+        )
 
     try:
         amounts = calculate_invoice_amounts(
-            lines=[item[3] for item in prepared], bill_discount_pct=bill_discount_pct,
+            lines=[item[2] for item in prepared], bill_discount_pct=bill_discount_pct,
             freight=freight, adjustment=adjustment, invoice_type=invoice_type,
             seller_state=tenant.state_code, buyer_state=customer.state_code, buyer_gstin=customer.gstin,
         )
@@ -227,25 +343,30 @@ def post_sale(
     )
     invoice.full_clean()
     invoice.save()
-    for (line, product, batch, original, qty_base, free_base), item_amounts in zip(prepared, amounts.lines, strict=True):
+    for (line, product, _orig, consumptions, unpacked_qty, unpacked_free, snap_batch, snap_batch_no, snap_expiry, snap_mrp), item_amounts in zip(prepared, amounts.lines, strict=True):
         item = SalesItem(
-            tenant=tenant, invoice=invoice, batch=batch, product_name=product.name,
+            tenant=tenant, invoice=invoice, product=product, batch=snap_batch, product_name=product.name,
             mfr_code=product.manufacturer.short_code, hsn_code=product.hsn.code if product.hsn_id else "",
-            pack_display=product.pack_display, batch_number=batch.batch_number, expiry_date=batch.expiry_date,
-            mrp=batch.mrp, billing_unit=line.unit, qty=line.quantity, free_qty=line.free_quantity,
-            qty_in_base_units=qty_base, free_qty_in_base_units=free_base, rate=line.rate,
-            discount_pct=line.discount_pct, discount_amount=original.discount, taxable_value=item_amounts.taxable,
+            pack_display=product.pack_display, unit_label=product.display_unit,
+            batch_number=snap_batch_no, expiry_date=snap_expiry,
+            mrp=snap_mrp, qty=line.quantity, free_qty=line.free_quantity,
+            unpacked_qty=unpacked_qty, unpacked_free_qty=unpacked_free, rate=line.rate,
+            discount_pct=line.discount_pct, discount_amount=_orig.discount, taxable_value=item_amounts.taxable,
             gst_rate=item_amounts.gst_rate, cgst_amount=item_amounts.cgst, sgst_amount=item_amounts.sgst,
             igst_amount=item_amounts.igst, line_total=item_amounts.total,
         )
         item.full_clean()
         item.save()
-        StockMovement.objects.create(
-            tenant=tenant, batch=batch, movement_type=StockMovement.MovementType.SALE,
-            qty_change=-(qty_base + free_base), reference_id=invoice.pk,
-            reference_type="SalesInvoice", reference_number=invoice.bill_number,
-        )
-    for batch in batches.values():
+        for batch, deducted in consumptions:
+            SalesItemConsumption.objects.create(
+                tenant=tenant, sales_item=item, batch=batch, qty_deducted=deducted,
+            )
+            StockMovement.objects.create(
+                tenant=tenant, batch=batch, movement_type=StockMovement.MovementType.SALE,
+                qty_change=-deducted, reference_id=invoice.pk,
+                reference_type="SalesInvoice", reference_number=invoice.bill_number,
+            )
+    for batch in modified_batches.values():
         batch.save(update_fields=["current_qty", "updated_at"])
     invoice.status = SalesInvoice.Status.FINAL
     invoice.save(update_fields=["status", "updated_at"])

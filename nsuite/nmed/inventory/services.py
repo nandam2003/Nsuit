@@ -8,25 +8,25 @@ from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
 
 from nmed.catalog.models import Product
-from nmed.catalog.units import base_unit_sale_rate
 from nmed.tenants.models import Tenant
 
 from .models import Batch, QuarantinedStock, StockMovement
 
 
 @transaction.atomic
-def update_batch_sale_rate(*, batch_id, unit, sale_rate):
+def update_batch_sale_rate(*, batch_id, sale_rate):
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         raise RuntimeError("Tenant context is not set.")
+    if not isinstance(sale_rate, Decimal) or not sale_rate.is_finite() or sale_rate < 0:
+        raise ValidationError("Sale rate must be a non-negative decimal amount.")
     Tenant.objects.select_for_update().get(pk=tenant_id)
     try:
         batch = Batch.objects.select_for_update().select_related("product").get(pk=batch_id)
     except Batch.DoesNotExist as exc:
         raise ValidationError("The selected batch is unavailable.") from exc
-    rate = base_unit_sale_rate(batch.product, unit, sale_rate)
-    Batch._meta.get_field("sale_rate").clean(rate, None)
-    batch.sale_rate = rate
+    Batch._meta.get_field("sale_rate").clean(sale_rate, None)
+    batch.sale_rate = sale_rate
     batch.save(update_fields=["sale_rate", "updated_at"])
     return batch
 
@@ -43,7 +43,7 @@ def receive_opening_stock(
     sale_rate: Decimal,
     quantity: int,
 ) -> Batch:
-    """Record an opening balance in base units, with an auditable movement."""
+    """Record an opening balance in the product's stocked unit, with an auditable movement."""
     tenant_id = get_current_tenant_id()
     if tenant_id is None:
         raise RuntimeError("Tenant context is not set.")
@@ -54,7 +54,7 @@ def receive_opening_stock(
     if not isinstance(expiry_date, date):
         raise ValidationError("A valid expiry date is required.")
     if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
-        raise ValidationError("Opening quantity must be a positive number of base units.")
+        raise ValidationError("Opening quantity must be a positive integer.")
     for label, amount in (("MRP", mrp), ("Purchase rate", purchase_rate), ("Sale rate", sale_rate)):
         if not isinstance(amount, Decimal) or not amount.is_finite() or amount < 0:
             raise ValidationError(f"{label} must be a non-negative decimal amount.")
@@ -66,6 +66,8 @@ def receive_opening_stock(
         product = Product.objects.select_for_update().get(pk=product_id, is_active=True)
     except Product.DoesNotExist as exc:
         raise ValidationError("The selected product is unavailable.") from exc
+    if product.is_composite:
+        raise ValidationError("Opening stock cannot be entered for composite items; enter stock for its component items.")
     batch_number = batch_number.strip()
     batch = Batch.objects.select_for_update().filter(
         product=product, batch_number=batch_number, mrp=mrp

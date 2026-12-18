@@ -36,8 +36,7 @@ class CatalogMasterTests(TestCase):
         )
         self.product_data = {
             "name": "Medicine", "manufacturer": str(self.manufacturer.pk), "gst_rate": "12",
-            "schedule_type": "GENERAL", "base_unit_label": "Tablet", "units_per_strip": "10",
-            "middle_pack_label": "Strip", "strips_per_box": "1", "outer_pack_label": "Box",
+            "schedule_type": "GENERAL", "unit_label": "Strip", "pack_display": "10's",
             "min_stock_level": "0", "is_active": "on",
         }
 
@@ -64,18 +63,38 @@ class CatalogMasterTests(TestCase):
         product.refresh_from_db()
         self.assertEqual(product.name, "Changed")
 
-    def test_product_base_unit_is_selectable(self):
+    def test_product_unit_label_optional_and_composite_components_render_nested(self):
         self.client.force_login(self.admin)
-        response = self.client.get(reverse("product_create"))
-        field = response.context["form"].fields["base_unit_label"]
-        self.assertEqual(field.widget.__class__.__name__, "Select")
-        self.assertIn(("Capsule", "Capsule"), list(field.choices))
         response = self.client.post(
-            reverse("product_create"), {**self.product_data, "base_unit_label": "Capsule"}
+            reverse("product_create"),
+            {**self.product_data, "name": "Para 650 Strip", "unit_label": ""},
         )
         self.assertRedirects(response, reverse("product_list"))
-        product = Product.unscoped_objects.get(tenant=self.tenant)
-        self.assertEqual(product.base_unit_label, "Capsule")
+        strip = Product.unscoped_objects.get(tenant=self.tenant, name="Para 650 Strip")
+        self.assertEqual(strip.unit_label, "")
+        self.assertEqual(strip.display_unit, "Unit")
+
+        box_data = {
+            **self.product_data,
+            "name": "Para 650 Box",
+            "unit_label": "Box",
+            "is_composite": "on",
+            "components-TOTAL_FORMS": "1",
+            "components-INITIAL_FORMS": "0",
+            "components-MIN_NUM_FORMS": "0",
+            "components-MAX_NUM_FORMS": "1000",
+            "components-0-component": str(strip.pk),
+            "components-0-quantity": "10",
+        }
+        self.assertRedirects(self.client.post(reverse("product_create"), box_data), reverse("product_list"))
+        box = Product.unscoped_objects.get(tenant=self.tenant, name="Para 650 Box")
+        from .models import ProductComponent
+
+        self.assertTrue(box.is_composite)
+        self.assertEqual(ProductComponent.unscoped_objects.filter(parent=box).count(), 1)
+        list_resp = self.client.get(reverse("product_list"))
+        self.assertContains(list_resp, "Composite")
+        self.assertContains(list_resp, "10 &times;</strong> Para 650 Strip")
 
     def test_reject_cross_tenant_relations_and_invalid_tax(self):
         self.client.force_login(self.admin)
@@ -165,7 +184,7 @@ class CatalogMasterTests(TestCase):
             self.assertTrue(response.context["form"].errors)
         self.assertEqual(Product.unscoped_objects.filter(tenant=self.tenant).count(), 1)
 
-    def test_existing_batch_prevents_packaging_unit_changes(self):
+    def test_existing_batch_prevents_converting_to_composite(self):
         product = Product.unscoped_objects.create(
             tenant=self.tenant, manufacturer=self.manufacturer, name="Medicine", gst_rate="12"
         )
@@ -175,16 +194,24 @@ class CatalogMasterTests(TestCase):
         )
         self.client.force_login(self.admin)
         response = self.client.post(
-            reverse("product_update", args=[product.pk]), {**self.product_data, "units_per_strip": "20"}
+            reverse("product_update", args=[product.pk]),
+            {
+                **self.product_data,
+                "is_composite": "on",
+                "components-TOTAL_FORMS": "0",
+                "components-INITIAL_FORMS": "0",
+                "components-MIN_NUM_FORMS": "0",
+                "components-MAX_NUM_FORMS": "1000",
+            },
         )
-        self.assertContains(response, "Packaging units cannot be changed after batches have been created.")
+        self.assertContains(response, "Cannot convert to a composite item because batches already exist")
         product.refresh_from_db()
-        self.assertEqual(product.units_per_strip, 10)
+        self.assertFalse(product.is_composite)
 
 
 @skipUnlessDBFeature("has_select_for_update")
-class PackagingConcurrencyTests(TransactionTestCase):
-    def test_receipt_serializes_with_packaging_edit(self):
+class CompositeConversionConcurrencyTests(TransactionTestCase):
+    def test_receipt_serializes_with_composite_toggle_edit(self):
         tenant = Tenant.objects.create(name="One", address="Address", phone="1")
         manufacturer = Manufacturer.unscoped_objects.create(tenant=tenant, name="Brand", short_code="BR")
         product = Product.unscoped_objects.create(
@@ -194,9 +221,10 @@ class PackagingConcurrencyTests(TransactionTestCase):
         stock_ready, request_started, allow_commit = Event(), Event(), Event()
         data = {
             "name": "Medicine", "manufacturer": str(manufacturer.pk), "gst_rate": "12",
-            "schedule_type": "GENERAL", "base_unit_label": "Tablet", "units_per_strip": "20",
-            "middle_pack_label": "Strip", "strips_per_box": "1", "outer_pack_label": "Box",
-            "min_stock_level": "0", "is_active": "on",
+            "schedule_type": "GENERAL", "unit_label": "Strip",
+            "min_stock_level": "0", "is_active": "on", "is_composite": "on",
+            "components-TOTAL_FORMS": "0", "components-INITIAL_FORMS": "0",
+            "components-MIN_NUM_FORMS": "0", "components-MAX_NUM_FORMS": "1000",
         }
 
         def receive():
@@ -246,6 +274,6 @@ class PackagingConcurrencyTests(TransactionTestCase):
                 receipt.result(timeout=30)
                 response = update.result(timeout=30)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Packaging units cannot be changed after batches have been created.")
+        self.assertContains(response, "Cannot convert to a composite item because batches already exist")
         product.refresh_from_db()
-        self.assertEqual(product.units_per_strip, 10)
+        self.assertFalse(product.is_composite)

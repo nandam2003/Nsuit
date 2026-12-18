@@ -7,7 +7,8 @@ from decimal import Decimal
 
 from django.core.exceptions import SuspiciousOperation
 from django.db.models import Sum
-from django.http import HttpResponse
+from django.http import HttpResponse, QueryDict
+from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
 from nsuite_core.permissions import AccountantRequiredMixin, TenantRequiredMixin
@@ -69,24 +70,23 @@ class StockValuationView(AccountantRequiredMixin, TenantRequiredMixin, View):
             .select_related("batch", "batch__product").order_by("batch__product__name", "batch__expiry_date")
         )
         for batch in batches:
-            if batch.product.tenant_id != request.user.tenant_id or batch.product.units_per_strip <= 0:
-                raise SuspiciousOperation("Invalid product or unit conversion on a batch.")
+            if batch.product.tenant_id != request.user.tenant_id:
+                raise SuspiciousOperation("Invalid product on a batch.")
         for stock in held:
             if (
                 stock.batch.tenant_id != request.user.tenant_id
                 or stock.batch.product.tenant_id != request.user.tenant_id
-                or stock.batch.product.units_per_strip <= 0
             ):
-                raise SuspiciousOperation("Invalid batch or unit conversion on quarantined stock.")
+                raise SuspiciousOperation("Invalid batch on quarantined stock.")
         response = _response("stock-valuation.csv")
         writer = csv.writer(response)
         writer.writerow([
-            "Product", "Batch", "Expiry", "Quantity (base units)", "Purchase rate (base unit)",
-            "Cost value", "MRP (middle pack)", "MRP value", "Quarantined",
+            "Product", "Batch", "Expiry", "Quantity", "Purchase rate",
+            "Cost value", "MRP", "MRP value", "Quarantined",
         ])
         for batch in batches:
             cost = round2(batch.purchase_rate * batch.current_qty)
-            mrp_value = round2(batch.mrp * batch.current_qty / Decimal(batch.product.units_per_strip))
+            mrp_value = round2(batch.mrp * batch.current_qty)
             writer.writerow([
                 _csv_text(batch.product.name), _csv_text(batch.batch_number), batch.expiry_date.isoformat(),
                 batch.current_qty, batch.purchase_rate, cost, batch.mrp, mrp_value,
@@ -97,7 +97,7 @@ class StockValuationView(AccountantRequiredMixin, TenantRequiredMixin, View):
             writer.writerow([
                 _csv_text(batch.product.name), _csv_text(batch.batch_number), batch.expiry_date.isoformat(),
                 stock.quantity, batch.purchase_rate, round2(batch.purchase_rate * stock.quantity), batch.mrp,
-                round2(batch.mrp * stock.quantity / Decimal(batch.product.units_per_strip)), "Return holding",
+                round2(batch.mrp * stock.quantity), "Return holding",
             ])
         return response
 
@@ -133,16 +133,16 @@ class HsnSummaryView(AccountantRequiredMixin, TenantRequiredMixin, View):
             invoice__tenant_id=request.user.tenant_id,
             invoice__status=SalesInvoice.Status.FINAL,
             invoice__bill_date__range=(start, end),
-        ).values("hsn_code", "gst_rate", "billing_unit").annotate(
+        ).values("hsn_code", "gst_rate", "unit_label").annotate(
             quantity=Sum("qty"), free_quantity=Sum("free_qty"), taxable=Sum("taxable_value"),
             cgst=Sum("cgst_amount"), sgst=Sum("sgst_amount"), igst=Sum("igst_amount"),
-        ).order_by("hsn_code", "gst_rate", "billing_unit")
+        ).order_by("hsn_code", "gst_rate", "unit_label")
         response = _response(f"sales-hsn-summary-{start:%Y-%m}.csv")
         writer = csv.writer(response)
         writer.writerow(["HSN", "GST rate", "Unit", "Quantity", "Free quantity", "Taxable", "CGST", "SGST", "IGST"])
         for item in items:
             writer.writerow([
-                _csv_text(item["hsn_code"]), item["gst_rate"], item["billing_unit"],
+                _csv_text(item["hsn_code"]), item["gst_rate"], item["unit_label"] or "Unit",
                 item["quantity"], item["free_quantity"], item["taxable"],
                 item["cgst"], item["sgst"], item["igst"],
             ])
@@ -257,19 +257,82 @@ class CreditNoteRegisterView(AccountantRequiredMixin, TenantRequiredMixin, View)
 
 # ── Profit & Loss ──────────────────────────────────────────────────────────
 
+def _pnl_range(params, default="12m"):
+    from nsuite_core.utils.dates import financial_year_for, fy_start
+
+    start_value = params.get("start", "")
+    end_value = params.get("end", "")
+    period = params.get("period", "custom" if "start" in params or "end" in params else default)
+    today = timezone.localdate()
+    if period in ("3m", "6m", "12m"):
+        month_index = today.year * 12 + today.month - int(period[:-1])
+        return period, date(month_index // 12, month_index % 12 + 1, 1), today
+    fiscal_start = fy_start(financial_year_for(today))
+    if period == "fy":
+        return period, fiscal_start, today
+    if period in ("q1", "q2", "q3", "q4"):
+        month_index = fiscal_start.year * 12 + fiscal_start.month - 1 + (int(period[1]) - 1) * 3
+        start = date(month_index // 12, month_index % 12 + 1, 1)
+        end_index = month_index + 2
+        year, month = end_index // 12, end_index % 12 + 1
+        return period, start, date(year, month, calendar.monthrange(year, month)[1])
+    if period != "custom":
+        raise SuspiciousOperation("Unknown report period.")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start_value) or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}", end_value
+    ):
+        raise SuspiciousOperation("Both report dates must be in YYYY-MM-DD format.")
+    try:
+        start, end = date.fromisoformat(start_value), date.fromisoformat(end_value)
+    except ValueError as exc:
+        raise SuspiciousOperation("Invalid report date.") from exc
+    if end < start:
+        raise SuspiciousOperation("The report end date must not precede the start date.")
+    if (end.year - start.year) * 12 + end.month - start.month >= 24:
+        raise SuspiciousOperation("The report can cover at most 24 calendar months.")
+    return period, start, end
+
+
 class PnlReportView(AccountantRequiredMixin, TenantRequiredMixin, TemplateView):
     template_name = "nmed/reports/pnl.html"
 
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        if any(key in request.GET for key in ("period", "start", "end")):
+            response.set_signed_cookie(
+                self._preference_cookie(), self.preference.urlencode(), max_age=365 * 24 * 60 * 60,
+                httponly=True, secure=request.is_secure(), samesite="Lax",
+            )
+        return response
+
+    def _preference_cookie(self):
+        return f"pnl_period_{self.request.user.pk}_{self.request.user.tenant_id}"
+
     def get_context_data(self, **kwargs):
-        from nmed.reports.pnl_service import monthly_pnl, pnl_for_range
+        from nmed.reports.pnl_service import pnl_by_month, pnl_for_range
 
         ctx = super().get_context_data(**kwargs)
         tenant_id = self.request.user.tenant_id
-        months = monthly_pnl(tenant_id, months=12)
-        today = date.today()
-        ytd = pnl_for_range(tenant_id, date(today.year, 1, 1), today)
+        params = self.request.GET
+        if not any(key in params for key in ("period", "start", "end")):
+            saved = self.request.get_signed_cookie(self._preference_cookie(), default="")
+            params = QueryDict(saved)
+        period, start, end = _pnl_range(params)
+        self.preference = QueryDict(mutable=True)
+        self.preference["period"] = period
+        if period == "custom":
+            self.preference.update({"start": start.isoformat(), "end": end.isoformat()})
+        months = pnl_by_month(tenant_id, start, end)
         ctx["months"] = months
-        ctx["ytd"] = ytd
+        ctx["summary"] = pnl_for_range(tenant_id, start, end)
+        ctx["start"] = start
+        ctx["end"] = end
+        ctx["period"] = period
+        ctx["chart_data"] = [
+            {"label": row.label, "revenue": float(row.revenue), "purchases": float(row.cogs),
+             "difference": float(row.gross_profit)}
+            for row in months
+        ]
         return ctx
 
 
@@ -277,15 +340,31 @@ class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
     def get(self, request):
         from django.http import JsonResponse
 
-        from nmed.reports.pnl_service import monthly_pnl
+        from nmed.reports.pnl_service import monthly_pnl, pnl_by_month, pnl_for_range
 
-        try:
-            months_param = int(request.GET.get("months", 12))
-        except (TypeError, ValueError):
-            months_param = 12
-        months_param = max(1, min(24, months_param))
-        rows = monthly_pnl(request.user.tenant_id, months=months_param)
+        if "period" in request.GET:
+            period, start, end = _pnl_range(request.GET)
+            if period == "custom":
+                raise SuspiciousOperation("Custom dates are not available on the dashboard.")
+            rows = pnl_by_month(request.user.tenant_id, start, end)
+        else:
+            try:
+                months_param = int(request.GET.get("months", 12))
+            except (TypeError, ValueError):
+                months_param = 12
+            months_param = max(1, min(24, months_param))
+            rows = monthly_pnl(request.user.tenant_id, months=months_param)
+            start = date(rows[0].year, rows[0].month, 1)
+            end = timezone.localdate()
+        summary = pnl_for_range(request.user.tenant_id, start, end)
         return JsonResponse({
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "summary": {
+                "revenue": float(summary.revenue),
+                "purchases": float(summary.cogs),
+                "difference": float(summary.gross_profit),
+            },
             "data": [
                 {
                     "label": r.label,
@@ -300,14 +379,25 @@ class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
 
 class PnlCsvView(AccountantRequiredMixin, TenantRequiredMixin, View):
     def get(self, request):
-        from nmed.reports.pnl_service import monthly_pnl
+        from nmed.reports.pnl_service import pnl_by_month
 
-        rows = monthly_pnl(request.user.tenant_id, months=12)
-        resp = _response("profit-loss.csv")
+        _, start, end = _pnl_range(request.GET)
+        rows = pnl_by_month(request.user.tenant_id, start, end)
+        resp = _response(f"sales-purchases-{start.isoformat()}-{end.isoformat()}.csv")
         writer = csv.writer(resp)
-        writer.writerow(["Period", "Revenue (Taxable)", "COGS (Taxable)", "Gross Profit", "Margin %", "Sales Net", "Purchase Net"])
+        writer.writerow([
+            "Period", "From", "To", "Net sales (taxable)", "Net purchases (taxable)", "Sales less purchases",
+            "Difference / sales %", "Sales invoices (taxable)", "Sales returns (taxable)",
+            "Purchase invoices (taxable)", "Purchase returns (taxable)",
+        ])
         for r in rows:
-            writer.writerow([_csv_text(r.label), r.revenue, r.cogs, r.gross_profit, r.profit_pct, r.sales_net, r.purchase_net])
+            row_start = max(start, date(r.year, r.month, 1))
+            row_end = min(end, date(r.year, r.month, calendar.monthrange(r.year, r.month)[1]))
+            writer.writerow([
+                _csv_text(r.label), row_start.isoformat(), row_end.isoformat(), r.revenue, r.cogs, r.gross_profit,
+                r.profit_pct if r.profit_pct is not None else "", r.sales_taxable,
+                r.sales_returns, r.purchase_taxable, r.purchase_returns,
+            ])
         return resp
 
 class DebitNoteRegisterView(AccountantRequiredMixin, TenantRequiredMixin, View):

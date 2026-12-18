@@ -1,0 +1,179 @@
+{% extends "core/base.html" %}
+{% block title %}{{ title }} | NMed{% endblock %}
+{% block nav_products %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">{{ title }}</div>
+    <div class="page-header__sub">Standard items are stocked directly. Composite items bundle standard items (e.g., Box &rarr; 10 &times; Strip).</div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{% url 'product_list' %}" class="btn btn-ghost">Cancel</a>
+  </div>
+</div>
+
+<div class="card" style="max-width:740px">
+  <form method="post" id="product-form">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+    <div class="alert alert-danger" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+      <div>{% for error in form.non_field_errors %}{{ error }}{% endfor %}</div>
+    </div>
+    {% endif %}
+
+    <div class="form-row">
+      {% for field in form %}
+        {% if field.is_hidden %}
+          {{ field }}
+        {% else %}
+          <div class="form-group" data-field-name="{{ field.name }}">
+            {{ field.label_tag }}
+            {{ field }}
+            {% if field.help_text %}<div class="form-hint">{{ field.help_text }}</div>{% endif %}
+            {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
+          </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+
+    <!-- Composite components section -->
+    <div id="composite-section" class="composite-box" style="margin-top:1.25rem">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75rem">
+        <div>
+          <div style="font-weight:700;font-size:.95rem">Bundle Components</div>
+          <div class="text-xs text-muted">Specify which standard items make up 1 unit of this composite item.</div>
+        </div>
+        <button type="button" id="add-component" class="btn btn-outline btn-sm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Add Component
+        </button>
+      </div>
+
+      {{ component_formset.management_form }}
+      {% if component_formset.non_form_errors %}
+      <div class="alert alert-danger" role="alert" style="margin-bottom:.75rem">
+        <div>{% for e in component_formset.non_form_errors %}{{ e }}{% endfor %}</div>
+      </div>
+      {% endif %}
+
+      <div id="component-rows">
+        {% for comp_form in component_formset %}
+        <div class="component-row">
+          {% for hidden in comp_form.hidden_fields %}{{ hidden }}{% endfor %}
+          <div class="component-row__fields">
+            <div class="form-group" style="flex:2;margin-bottom:0">
+              {{ comp_form.component.label_tag }} {{ comp_form.component }}
+              {% for e in comp_form.component.errors %}<div class="form-error">{{ e }}</div>{% endfor %}
+            </div>
+            <div class="form-group" style="flex:0 0 110px;margin-bottom:0">
+              {{ comp_form.quantity.label_tag }} {{ comp_form.quantity }}
+              {% for e in comp_form.quantity.errors %}<div class="form-error">{{ e }}</div>{% endfor %}
+            </div>
+            <div class="component-row__remove">
+              {% if comp_form.DELETE %}<span class="native-select-hidden">{{ comp_form.DELETE }}</span>{% endif %}
+              <button type="button" class="remove-component btn btn-ghost btn-xs" style="color:var(--danger)">Remove</button>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+
+      <template id="empty-component-row">
+        <div class="component-row">
+          {% for hidden in component_formset.empty_form.hidden_fields %}{{ hidden }}{% endfor %}
+          <div class="component-row__fields">
+            <div class="form-group" style="flex:2;margin-bottom:0">
+              {{ component_formset.empty_form.component.label_tag }} {{ component_formset.empty_form.component }}
+            </div>
+            <div class="form-group" style="flex:0 0 110px;margin-bottom:0">
+              {{ component_formset.empty_form.quantity.label_tag }} {{ component_formset.empty_form.quantity }}
+            </div>
+            <div class="component-row__remove">
+              <span class="native-select-hidden">{{ component_formset.empty_form.DELETE }}</span>
+              <button type="button" class="remove-component btn btn-ghost btn-xs" style="color:var(--danger)">Remove</button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <div style="display:flex;gap:.75rem;margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--border-l)">
+      <button type="submit" class="btn btn-primary">Save</button>
+      <a href="{% url 'product_list' %}" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+
+<style>
+  .composite-box {
+    padding: 1rem;
+    border: 1px solid var(--border-l, #e2e8f0);
+    border-left: 3px solid var(--accent, #2563eb);
+    border-radius: 8px;
+    background: var(--bg, #f8fafc);
+  }
+  .component-row {
+    background: var(--surface, #fff);
+    border: 1px solid var(--border-l, #e2e8f0);
+    border-radius: 6px;
+    padding: .65rem .75rem;
+    margin-bottom: .5rem;
+  }
+  .component-row__fields {
+    display: flex;
+    gap: .75rem;
+    align-items: flex-end;
+    flex-wrap: wrap;
+  }
+  .component-row__remove { padding-bottom: .35rem; }
+</style>
+
+<script>
+  const isCompositeCheckbox = document.getElementById("id_is_composite");
+  const compositeSection = document.getElementById("composite-section");
+  const minStockGroup = document.querySelector('[data-field-name="min_stock_level"]');
+  const componentRows = document.getElementById("component-rows");
+  const addComponentBtn = document.getElementById("add-component");
+  const totalComponentForms = document.getElementById("id_components-TOTAL_FORMS");
+
+  function toggleCompositeUI() {
+    const isComp = isCompositeCheckbox && isCompositeCheckbox.checked;
+    if (compositeSection) compositeSection.style.display = isComp ? "block" : "none";
+    if (minStockGroup) minStockGroup.style.display = isComp ? "none" : "block";
+    if (isComp && visibleRows().length === 0) appendComponentRow();
+  }
+
+  function visibleRows() {
+    return Array.from(componentRows.querySelectorAll(".component-row")).filter((r) => r.style.display !== "none");
+  }
+
+  function appendComponentRow() {
+    const idx = Number(totalComponentForms.value);
+    const html = document.getElementById("empty-component-row").innerHTML.replaceAll("__prefix__", String(idx));
+    componentRows.insertAdjacentHTML("beforeend", html);
+    totalComponentForms.value = idx + 1;
+  }
+
+  if (addComponentBtn) addComponentBtn.addEventListener("click", appendComponentRow);
+  if (componentRows) {
+    componentRows.addEventListener("click", function (e) {
+      const btn = e.target.closest(".remove-component");
+      if (!btn) return;
+      const row = btn.closest(".component-row");
+      const deleteCheckbox = row.querySelector('input[name$="-DELETE"]');
+      const idInput = row.querySelector('input[name$="-id"]');
+      if (idInput && idInput.value && deleteCheckbox) {
+        deleteCheckbox.checked = true;
+        row.style.display = "none";
+      } else {
+        row.remove();
+      }
+    });
+  }
+  if (isCompositeCheckbox) {
+    isCompositeCheckbox.addEventListener("change", toggleCompositeUI);
+    toggleCompositeUI();
+  }
+</script>
+{% endblock %}

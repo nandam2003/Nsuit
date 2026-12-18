@@ -1,8 +1,9 @@
 # NMed implementation handoff
 
-Last updated: 2026-12-03 (dashboard quick-start shortcuts & single-field customer
-search combobox on the sales bill form). This is a development handoff, not a
-claim that the application is ready for medical, inventory, accounting, or GST use.
+Last updated: 2026-12-15 (standard & composite item inventory model,
+unpack-on-receipt purchasing, composite-aware billing, and nested UI). This is
+a development handoff, not a claim that the application is ready for medical,
+inventory, accounting, or GST use.
 
 ## References and direction
 
@@ -261,6 +262,65 @@ All templates passed `manage.py check` (0 issues) after the redesign. No existin
   still uses a plain native `<select>` with no search at all — not in scope
   for this change, but a candidate for the same `initSearchSelect()` pattern
   if/when supplier search is requested.
+
+## Standard & Composite Item Inventory Model (2026-12-15)
+
+Replaced the forced 3-level unit hierarchy (`BOX`/`STRIP`/`UNIT`, `base_unit_label`,
+`units_per_strip`, `strips_per_box`, `middle_pack_label`, `outer_pack_label`,
+`catalog/units.py`) with a flat **Standard Item + Composite Item** model across
+catalog, inventory, purchasing, billing, returns, reports, REST API, and UI:
+
+- **Catalog (`nmed/catalog/`)**:
+  - `Product` now represents the exact unit stocked (`is_composite=False`) with
+    an optional descriptive `unit_label` (e.g., `"Strip"`, `"Tablet"`, `"Box"`)
+    and `pack_display` for bills. No forced `"Tablet"` default or conversion math.
+  - Added `ProductComponent` (`parent` → `component` standard item, `quantity`),
+    enforcing same-tenant, no self-reference, and no nested composites-of-composites.
+  - Products with existing `Batch`es or used as components cannot be converted to
+    composite items.
+  - Dedicated catalog templates: `templates/nmed/catalog/product_list.html`
+    (shows `Standard` vs `Composite` badges and nested component breakdown
+    `↳ N × Component`) and `templates/nmed/catalog/product_form.html` (dynamic
+    `ProductComponentFormSet` builder when `is_composite` is checked).
+- **Inventory (`nmed/inventory/`)**:
+  - `Batch.current_qty`, `purchase_rate`, `sale_rate`, and `mrp` are directly in
+    the standard product's stocked unit. Opening stock and batch sale-rate edits
+    no longer require unit dropdowns or base-unit conversion; opening stock
+    rejects composite items.
+  - `QuarantinedStock` now uses `UniqueConstraint(fields=["source_return_item_id", "batch"])`
+    to support multi-component kit returns.
+- **Purchasing (`nmed/purchasing/`)**:
+  - Removed `billing_unit` / `qty_in_base_units`; `PurchaseItem` & `PurchaseReturnItem`
+    store `unit_label`, `unpacked_qty`, and `unpacked_free_qty`.
+  - **Unpack-on-receipt**: purchasing a single-component composite (e.g.
+    `1 × Box` where `Box → 10 × Strip`) automatically unpacks `10` onto the
+    component `Strip` batch and divides MRP/sale_rate by `10`. Multi-component
+    combos cannot be purchased directly.
+  - `templates/nmed/purchasing/form.html` shows an unpack-on-receipt hint when
+    a composite item is selected.
+- **Billing & Returns (`nmed/billing/`)**:
+  - Removed `billing_unit` / `qty_in_base_units`; `SalesItem` tracks `product`,
+    nullable `batch`, `unit_label`, `unpacked_qty`, `unpacked_free_qty`, and
+    `SalesItemConsumption` records exact batch deductions.
+  - Standard items deduct from their selected batch; single-component composites
+    filter batches of the component with `current_qty >= component.quantity` and
+    deduct `qty × component.quantity`; multi-component kits deduct across
+    component batches in FEFO order.
+  - `SalesReturn` restores stock (or holds in quarantine) via `SalesItemConsumption`.
+  - `templates/nmed/billing/form.html` filters batches for both standard and
+    single-component composites, auto-hides the batch picker for multi-component
+    FEFO kits, and calculates default pack/kit rates automatically.
+- **Reports, API & Migrations**:
+  - `StockValuationView` and `HsnSummaryView` updated to direct stocked-unit
+    valuation (`mrp * current_qty`).
+  - `nsuite_core/api.py` updated (`ProductSerializer` includes `is_composite`,
+    `unit_label`, `components`; `SalesLineInputSerializer` & `PurchaseLineInputSerializer`
+    drop `unit`).
+  - Migrations `catalog.0002`, `inventory.0003`, `purchasing.0005`, `billing.0007`
+    generated and applied to `nsuite_dev` (with SQLite trigger reinstallation for
+    guarded item tables).
+  - Verified: `ruff check .` (0 errors), SQLite test suite (166 passed, 9 skipped),
+    and PostgreSQL test suite (174 passed, including all concurrency tests).
 
 ## Suggested next steps
 
