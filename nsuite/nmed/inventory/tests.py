@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 from nsuite_core.context import clear_tenant_context, set_current_tenant
 
-from nmed.catalog.models import Manufacturer, Product
+from nmed.catalog.models import Manufacturer, Product, ProductComponent
 from nmed.tenants.models import Tenant
 
 from .models import Batch, StockMovement
@@ -137,28 +137,30 @@ class OpeningStockTests(TestCase):
         self.assertEqual(
             list(self.client.get(url, {"q": "missing"}).context["batches"]), []
         )
-        all_batches = self.client.get(reverse("batch_list"), {"q": "Medicine"})
-        self.assertEqual(len(all_batches.context["batches"]), 3)
-        self.assertContains(all_batches, "<th>Product</th>")
+        all_products = self.client.get(reverse("inventory_list"), {"q": "Medicine"})
+        self.assertEqual(len(all_products.context["stock_rows"]), 1)
+        self.assertEqual(all_products.context["stock_rows"][0]["batch_count"], 2)
+        # Old standalone /inventory/ batch list endpoint is removed
+        self.assertEqual(self.client.get("/inventory/").status_code, 404)
 
     def test_opening_stock_creates_and_accumulates_with_movements(self):
         self.client.force_login(self.admin)
-        self.assertRedirects(self.client.post(reverse("opening_stock"), self.data), reverse("batch_list"))
+        self.assertRedirects(self.client.post(reverse("opening_stock"), self.data), reverse("inventory_list"))
         self.assertContains(self.client.post(reverse("opening_stock"), self.data), "already submitted")
         self.assertRedirects(
             self.client.post(reverse("opening_stock"), {**self.data, "submission_key": str(uuid4())}),
-            reverse("batch_list"),
+            reverse("inventory_list"),
         )
         batch = Batch.unscoped_objects.get(tenant=self.tenant)
         self.assertEqual((batch.current_qty, batch.expiry_date), (20, date(2030, 8, 31)))
         self.assertEqual(list(StockMovement.unscoped_objects.values_list("qty_change", flat=True)), [10, 10])
-        self.assertContains(self.client.get(reverse("batch_list")), "ABC")
+        self.assertContains(self.client.get(reverse("inventory_list")), "ABC")
 
     def test_opening_stock_accepts_calendar_dates(self):
         self.client.force_login(self.admin)
         response = self.client.get(reverse("opening_stock"))
         self.assertContains(response, 'Select product</label>')
-        self.assertContains(response, 'function initProductSearch(select)')
+        self.assertContains(response, 'function initProductSearch(select, codeInput, opts)')
         self.assertContains(response, 'type="date"', count=1)
         self.assertNotContains(response, 'name="expiry_calendar"')
         for number, expiry, expected in (
@@ -170,9 +172,9 @@ class OpeningStockTests(TestCase):
                     **self.data, "submission_key": str(uuid4()), "batch_number": number,
                     "expiry": expiry,
                 })
-                self.assertRedirects(response, reverse("batch_list"))
+                self.assertRedirects(response, reverse("inventory_list"))
                 self.assertEqual(Batch.unscoped_objects.get(batch_number=number).expiry_date, expected)
-        self.assertContains(self.client.get(reverse("batch_list")), "12/12/2030")
+        self.assertContains(self.client.get(reverse("inventory_product", args=[self.product.pk])), "12/12/2030")
 
     def test_opening_stock_rejects_invalid_or_missing_dates(self):
         self.client.force_login(self.admin)
@@ -194,9 +196,9 @@ class OpeningStockTests(TestCase):
         )
         self.client.force_login(operator)
         url = reverse("batch_sale_rate", args=[batch.pk])
-        self.assertContains(self.client.get(reverse("batch_list")), url)
+        self.assertContains(self.client.get(reverse("inventory_product", args=[self.product.pk])), url)
         self.assertContains(self.client.get(url), "Medicine / ABC")
-        self.assertRedirects(self.client.post(url, {"sale_rate": "6"}), reverse("batch_list"))
+        self.assertRedirects(self.client.post(url, {"sale_rate": "6"}), reverse("inventory_list"))
         batch.refresh_from_db()
         self.assertEqual((batch.sale_rate, batch.current_qty), (Decimal("6"), 10))
         sales = self.client.get(reverse("sales_create"))
@@ -303,11 +305,16 @@ class OpeningStockTests(TestCase):
             [response.context[key] for key in ("expired_count", "critical_count", "short_count", "low_stock_count")],
             [1, 1, 1, 1],
         )
-        response = self.client.get(reverse("batch_list"), {"status": "short"})
-        self.assertContains(response, ">short<")
-        self.assertNotContains(response, ">critical<")
+        self.assertContains(response, f"{reverse('inventory_list')}?batch_status=expired")
+        self.assertContains(response, f"{reverse('inventory_list')}?batch_status=critical")
+        self.assertContains(response, f"{reverse('inventory_list')}?batch_status=short")
+        self.assertContains(response, f"{reverse('inventory_list')}?stock=low_stock")
+        response = self.client.get(reverse("inventory_list"), {"batch_status": "short"})
+        self.assertEqual([r["product"].pk for r in response.context["stock_rows"]], [self.product.pk])
         self.assertNotContains(response, ">other<")
-        self.assertEqual(self.client.get(reverse("batch_list"), {"status": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.get(reverse("inventory_list"), {"batch_status": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.get(reverse("inventory_list"), {"stock": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.get("/inventory/?status=critical").status_code, 404)
 
     def test_dashboard_expiring_batches_windows_and_tenant_scope(self):
         today = timezone.localdate()
@@ -348,6 +355,112 @@ class OpeningStockTests(TestCase):
         self.client.force_login(self.reader)
         response = self.client.get(reverse("dashboard"))
         self.assertContains(response, "No batches expiring within 30 days.")
+
+    def test_inventory_stock_and_batches_composite_kpis_and_filters(self):
+        today = timezone.localdate()
+        self.product.short_code = "PCT-650-ST"
+        self.product.unit_label = "Strip"
+        self.product.min_stock_level = 50
+        self.product.save()
+
+        box = Product.unscoped_objects.create(
+            tenant=self.tenant,
+            manufacturer=self.product.manufacturer,
+            name="Medicine Box",
+            short_code="PCT-650-BX",
+            unit_label="Box",
+            gst_rate="12",
+            is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=box, component=self.product, quantity=5
+        )
+        Batch.unscoped_objects.create(
+            tenant=self.tenant,
+            product=self.product,
+            batch_number="BT-001",
+            expiry_date=today + timedelta(days=120),
+            mrp=Decimal("100"),
+            purchase_rate=Decimal("100"),
+            sale_rate=Decimal("120"),
+            current_qty=22,
+        )
+        # Other tenant batch must not affect KPIs or list
+        Batch.unscoped_objects.create(
+            tenant=self.other,
+            product=self.other_product,
+            batch_number="BT-OTHER",
+            expiry_date=today + timedelta(days=120),
+            mrp=Decimal("500"),
+            purchase_rate=Decimal("500"),
+            sale_rate=Decimal("600"),
+            current_qty=100,
+        )
+
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("inventory_list"))
+        self.assertEqual(response.context["total_stock_value"], Decimal("2200"))
+        self.assertEqual(response.context["total_stock_value_display"], "₹2,200")
+        rows = response.context["stock_rows"]
+        self.assertEqual([r["product"].pk for r in rows], [self.product.pk, box.pk])
+        self.assertFalse(rows[0]["is_composite"])
+        self.assertTrue(rows[1]["is_composite"])
+        self.assertTrue(rows[1]["is_tree_child"])
+        self.assertEqual(rows[1]["sellable_qty"], 4)  # 22 // 5
+        self.assertContains(response, "Base (Strip)")
+        self.assertContains(response, "Composite (Box)")
+        self.assertContains(response, "Add New Item")
+        self.assertContains(response, "Composite Box (5 × Medicine)")
+        self.assertContains(response, f"{reverse('opening_stock')}?product={self.product.pk}")
+        self.assertContains(response, f"{reverse('inventory_list')}?batch_status=critical")
+        self.assertContains(response, f"{reverse('inventory_list')}?batch_status=expired")
+        self.assertContains(response, f"{reverse('inventory_list')}?stock=low_stock")
+        self.assertNotContains(response, "/inventory/?status=")
+
+        # Filters: type, stock, batch_status, search by SKU / batch
+        only_comp = self.client.get(reverse("inventory_list"), {"type": "composite"})
+        self.assertEqual([r["product"].pk for r in only_comp.context["stock_rows"]], [box.pk])
+
+        only_single = self.client.get(reverse("inventory_list"), {"type": "single"})
+        self.assertEqual([r["product"].pk for r in only_single.context["stock_rows"]], [self.product.pk])
+
+        low_stock = self.client.get(reverse("inventory_list"), {"stock": "low_stock"})
+        self.assertEqual([r["product"].pk for r in low_stock.context["stock_rows"]], [self.product.pk])
+        self.assertContains(low_stock, "sb-kpi-card--active-rose")
+
+        by_sku = self.client.get(reverse("inventory_list"), {"q": "PCT-650-BX"})
+        self.assertEqual([r["product"].pk for r in by_sku.context["stock_rows"]], [box.pk])
+
+        by_batch = self.client.get(reverse("inventory_list"), {"q": "BT-001"})
+        self.assertEqual([r["product"].pk for r in by_batch.context["stock_rows"]], [self.product.pk])
+
+        expired_only = self.client.get(reverse("inventory_list"), {"batch_status": "expired"})
+        self.assertEqual(expired_only.context["stock_rows"], [])
+
+        # Opening stock preselection ignores cross-tenant and composite products
+        form_resp = self.client.get(reverse("opening_stock"), {"product": str(self.product.pk)})
+        self.assertEqual(form_resp.context["form"].initial.get("product"), self.product.pk)
+        other_resp = self.client.get(reverse("opening_stock"), {"product": str(self.other_product.pk)})
+        self.assertNotIn("product", other_resp.context["form"].initial)
+        comp_resp = self.client.get(reverse("opening_stock"), {"product": str(box.pk)})
+        self.assertNotIn("product", comp_resp.context["form"].initial)
+
+        # Reader does not see admin-only actions
+        self.client.force_login(self.reader)
+        reader_resp = self.client.get(reverse("inventory_list"))
+        self.assertNotContains(reader_resp, "Add New Item")
+        self.assertNotContains(reader_resp, reverse("opening_stock"))
+        self.assertNotContains(reader_resp, reverse("product_update", args=[self.product.pk]))
+        self.assertContains(reader_resp, "₹2,200")
+
+    def test_inventory_indian_rupee_formatting(self):
+        from .views import _format_inr
+
+        self.assertEqual(_format_inr(Decimal("0")), "₹0")
+        self.assertEqual(_format_inr(Decimal("999.4")), "₹999")
+        self.assertEqual(_format_inr(Decimal("1250")), "₹1,250")
+        self.assertEqual(_format_inr(Decimal("142500")), "₹1,42,500")
+        self.assertEqual(_format_inr(Decimal("12345678.50")), "₹1,23,45,679")
 
 
 @skipUnlessDBFeature("has_select_for_update")

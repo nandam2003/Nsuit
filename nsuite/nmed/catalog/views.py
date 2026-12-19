@@ -65,30 +65,12 @@ class HsnUpdateView(MasterUpdateView):
     success_url = reverse_lazy("hsn_list")
 
 
-class ProductListView(MasterListView):
-    model = Product
-    template_name = "nmed/catalog/product_list.html"
-    ordering = ["name"]
-    search_fields = ("name", "manufacturer__name", "manufacturer__short_code")
-    title = "Medicines & products"
-    create_url = "product_create"
-    update_url = "product_update"
-
-    def get_queryset(self):
-        return (
-            super()
-            .get_queryset()
-            .select_related("manufacturer", "hsn")
-            .prefetch_related("components__component__manufacturer")
-        )
-
-
 class ProductCreateView(MasterCreateView):
     model = Product
     form_class = ProductForm
     template_name = "nmed/catalog/product_form.html"
     title = "Add medicine or product"
-    success_url = reverse_lazy("product_list")
+    success_url = reverse_lazy("inventory_list")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -131,7 +113,7 @@ class ProductUpdateView(MasterUpdateView):
     form_class = ProductForm
     template_name = "nmed/catalog/product_form.html"
     title = "Edit medicine or product"
-    success_url = reverse_lazy("product_list")
+    success_url = reverse_lazy("inventory_list")
 
     def get_queryset(self):
         queryset = super().get_queryset()

@@ -223,6 +223,10 @@ class SalesViewsTests(TestCase):
         response = self.client.get(reverse("sales_create"))
         self.assertEqual(response.context["formset"].total_form_count(), 1)
         self.assertContains(response, 'data-unit-label="Strip"')
+        self.assertContains(response, 'id="sales-lines-table"')
+        self.assertContains(response, 'class="entry-code-input"')
+        self.assertContains(response, "data-short-code=")
+        self.assertNotContains(response, 'class="item-fieldset"')
 
     def test_product_choices_and_batch_product_metadata(self):
         self.client.force_login(self.user)

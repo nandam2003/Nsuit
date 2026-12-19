@@ -90,6 +90,12 @@ class Product(TenantModel):
 
     # Identity
     name = models.CharField(max_length=200, db_index=True)
+    short_code = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        help_text="Optional custom quick-entry code (e.g., PCM, DOLO650, AMOX)",
+    )
     manufacturer = models.ForeignKey(
         Manufacturer,
         on_delete=models.PROTECT,
@@ -149,7 +155,15 @@ class Product(TenantModel):
         verbose_name_plural = "Products"
         indexes = [
             models.Index(fields=["tenant", "name"]),
+            models.Index(fields=["tenant", "short_code"]),
             models.Index(fields=["tenant", "manufacturer"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "short_code"],
+                condition=~models.Q(short_code=""),
+                name="unique_product_short_code_per_tenant",
+            )
         ]
 
     def __str__(self):

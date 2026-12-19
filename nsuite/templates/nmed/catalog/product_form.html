@@ -1,6 +1,6 @@
 {% extends "core/base.html" %}
 {% block title %}{{ title }} | NMed{% endblock %}
-{% block nav_products %}active{% endblock %}
+{% block nav_inventory %}active{% endblock %}
 {% block content %}
 <div class="page-header">
   <div>
@@ -8,7 +8,7 @@
     <div class="page-header__sub">Standard items are stocked directly. Composite items bundle standard items (e.g., Box &rarr; 10 &times; Strip).</div>
   </div>
   <div class="page-header__actions">
-    <a href="{% url 'product_list' %}" class="btn btn-ghost">Cancel</a>
+    <a href="{% url 'inventory_list' %}" class="btn btn-ghost">Cancel</a>
   </div>
 </div>
 
@@ -100,7 +100,7 @@
 
     <div style="display:flex;gap:.75rem;margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--border-l)">
       <button type="submit" class="btn btn-primary">Save</button>
-      <a href="{% url 'product_list' %}" class="btn btn-ghost">Cancel</a>
+      <a href="{% url 'inventory_list' %}" class="btn btn-ghost">Cancel</a>
     </div>
   </form>
 </div>

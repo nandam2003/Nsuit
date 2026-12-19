@@ -33,6 +33,16 @@ class HsnCodeForm(forms.ModelForm):
             raise forms.ValidationError("This HSN code is already in use.")
         return code
 
+    def clean_short_code(self):
+        code = (self.cleaned_data.get("short_code") or "").strip().upper()
+        if code:
+            matches = Product.objects.filter(short_code__iexact=code)
+            if self.instance.pk:
+                matches = matches.exclude(pk=self.instance.pk)
+            if matches.exists():
+                raise forms.ValidationError(f"Short code '{code}' is already assigned to another product.")
+        return code
+
     def clean_gst_rate(self):
         rate = self.cleaned_data["gst_rate"]
         if not 0 <= rate <= 100:
@@ -48,6 +58,7 @@ class ProductForm(forms.ModelForm):
         model = Product
         fields = [
             "name",
+            "short_code",
             "manufacturer",
             "hsn",
             "gst_rate",
@@ -61,6 +72,12 @@ class ProductForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["short_code"].required = False
+        self.fields["short_code"].widget.attrs.update({
+            "placeholder": "e.g., PCM, DOLO650, AMOX",
+            "style": "text-transform:uppercase",
+            "autocomplete": "off",
+        })
         self.fields["manufacturer"].queryset = Manufacturer.objects.order_by("name")
         self.fields["hsn"].queryset = HsnCode.objects.order_by("code")
         self.fields["gst_rate"].required = False
@@ -69,6 +86,16 @@ class ProductForm(forms.ModelForm):
         )
         self.fields["unit_label"].required = False
         self.fields["unit_label"].widget.attrs["placeholder"] = "e.g., Strip, Tablet, Bottle, Box"
+
+    def clean_short_code(self):
+        code = (self.cleaned_data.get("short_code") or "").strip().upper()
+        if code:
+            matches = Product.objects.filter(short_code__iexact=code)
+            if self.instance.pk:
+                matches = matches.exclude(pk=self.instance.pk)
+            if matches.exists():
+                raise forms.ValidationError(f"Short code '{code}' is already assigned to another product.")
+        return code
 
     def clean_gst_rate(self):
         rate = self.cleaned_data["gst_rate"]

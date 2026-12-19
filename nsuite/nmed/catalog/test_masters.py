@@ -51,17 +51,18 @@ class CatalogMasterTests(TestCase):
         )
         hsn = HsnCode.unscoped_objects.get(tenant=self.tenant, code="1234")
         data = {**self.product_data, "hsn": str(hsn.pk)}
-        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("product_list"))
-        self.assertContains(self.client.get(reverse("product_list"), {"q": "LOCAL"}), "Medicine")
-        self.assertNotContains(self.client.get(reverse("product_list"), {"q": "absent"}), "Medicine [")
+        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("inventory_list"))
+        self.assertContains(self.client.get(reverse("inventory_list"), {"q": "LOCAL"}), "Medicine")
+        self.assertNotContains(self.client.get(reverse("inventory_list"), {"q": "absent"}), "Medicine")
         product = Product.unscoped_objects.get(tenant=self.tenant)
         self.assertEqual(product.hsn_id, hsn.pk)
         self.assertRedirects(
             self.client.post(reverse("product_update", args=[product.pk]), {**data, "name": "Changed"}),
-            reverse("product_list"),
+            reverse("inventory_list"),
         )
         product.refresh_from_db()
         self.assertEqual(product.name, "Changed")
+        self.assertEqual(self.client.get("/catalog/products/").status_code, 404)
 
     def test_product_unit_label_optional_and_composite_components_render_nested(self):
         self.client.force_login(self.admin)
@@ -69,7 +70,7 @@ class CatalogMasterTests(TestCase):
             reverse("product_create"),
             {**self.product_data, "name": "Para 650 Strip", "unit_label": ""},
         )
-        self.assertRedirects(response, reverse("product_list"))
+        self.assertRedirects(response, reverse("inventory_list"))
         strip = Product.unscoped_objects.get(tenant=self.tenant, name="Para 650 Strip")
         self.assertEqual(strip.unit_label, "")
         self.assertEqual(strip.display_unit, "Unit")
@@ -86,15 +87,15 @@ class CatalogMasterTests(TestCase):
             "components-0-component": str(strip.pk),
             "components-0-quantity": "10",
         }
-        self.assertRedirects(self.client.post(reverse("product_create"), box_data), reverse("product_list"))
+        self.assertRedirects(self.client.post(reverse("product_create"), box_data), reverse("inventory_list"))
         box = Product.unscoped_objects.get(tenant=self.tenant, name="Para 650 Box")
         from .models import ProductComponent
 
         self.assertTrue(box.is_composite)
         self.assertEqual(ProductComponent.unscoped_objects.filter(parent=box).count(), 1)
-        list_resp = self.client.get(reverse("product_list"))
+        list_resp = self.client.get(reverse("inventory_list"))
         self.assertContains(list_resp, "Composite")
-        self.assertContains(list_resp, "10 &times;</strong> Para 650 Strip")
+        self.assertContains(list_resp, "Composite Box (10 × Para 650 Strip)")
 
     def test_reject_cross_tenant_relations_and_invalid_tax(self):
         self.client.force_login(self.admin)
@@ -135,7 +136,7 @@ class CatalogMasterTests(TestCase):
         self.assertFalse(response.context["form"].fields["gst_rate"].required)
         self.assertContains(response, "Leave blank to use the selected HSN rate.")
         data = {**self.product_data, "hsn": str(hsn.pk), "gst_rate": ""}
-        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("product_list"))
+        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("inventory_list"))
         product = Product.unscoped_objects.get(tenant=self.tenant)
         self.assertEqual(product.gst_rate, Decimal("12"))
 
@@ -144,14 +145,14 @@ class CatalogMasterTests(TestCase):
         product.refresh_from_db()
         self.assertEqual(product.gst_rate, Decimal("12"))
         self.assertRedirects(
-            self.client.post(reverse("product_update", args=[product.pk]), data), reverse("product_list")
+            self.client.post(reverse("product_update", args=[product.pk]), data), reverse("inventory_list")
         )
         product.refresh_from_db()
         self.assertEqual(product.gst_rate, Decimal("5"))
         hsn.gst_rate = Decimal("0")
         hsn.save()
         self.assertRedirects(
-            self.client.post(reverse("product_update", args=[product.pk]), data), reverse("product_list")
+            self.client.post(reverse("product_update", args=[product.pk]), data), reverse("inventory_list")
         )
         product.refresh_from_db()
         self.assertEqual(product.gst_rate, Decimal("0"))
@@ -162,14 +163,14 @@ class CatalogMasterTests(TestCase):
         )
         self.client.force_login(self.admin)
         data = {**self.product_data, "hsn": str(hsn.pk), "gst_rate": "0"}
-        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("product_list"))
+        self.assertRedirects(self.client.post(reverse("product_create"), data), reverse("inventory_list"))
         product = Product.unscoped_objects.get(tenant=self.tenant)
         self.assertEqual(product.gst_rate, Decimal("0"))
         self.assertRedirects(
             self.client.post(
                 reverse("product_update", args=[product.pk]), {**data, "gst_rate": "18"}
             ),
-            reverse("product_list"),
+            reverse("inventory_list"),
         )
         product.refresh_from_db()
         self.assertEqual(product.gst_rate, Decimal("18"))
@@ -207,6 +208,44 @@ class CatalogMasterTests(TestCase):
         self.assertContains(response, "Cannot convert to a composite item because batches already exist")
         product.refresh_from_db()
         self.assertFalse(product.is_composite)
+
+    def test_product_short_code_normalization_uniqueness_and_search(self):
+        self.client.force_login(self.admin)
+        # Other tenant can use the same short code
+        Product.unscoped_objects.create(
+            tenant=self.other_tenant, manufacturer=self.other_manufacturer,
+            name="Other PCM", short_code="PCM650", gst_rate="12",
+        )
+        # Create with lowercase short code -> normalized to uppercase
+        res1 = self.client.post(
+            reverse("product_create"), {**self.product_data, "short_code": " pcm650 "}
+        )
+        self.assertRedirects(res1, reverse("inventory_list"))
+        first = Product.unscoped_objects.get(tenant=self.tenant)
+        self.assertEqual(first.short_code, "PCM650")
+
+        # Duplicate short code (case-insensitive) in same tenant is rejected
+        dup = self.client.post(
+            reverse("product_create"), {**self.product_data, "name": "Another", "short_code": "pcm650"}
+        )
+        self.assertEqual(dup.status_code, 200)
+        self.assertIn("short_code", dup.context["form"].errors)
+
+        # Multiple blank short codes are allowed
+        res2 = self.client.post(
+            reverse("product_create"), {**self.product_data, "name": "No Code One", "short_code": ""}
+        )
+        res3 = self.client.post(
+            reverse("product_create"), {**self.product_data, "name": "No Code Two", "short_code": ""}
+        )
+        self.assertRedirects(res2, reverse("inventory_list"))
+        self.assertRedirects(res3, reverse("inventory_list"))
+
+        # Search finds product by short code and renders SKU
+        listing = self.client.get(reverse("inventory_list"), {"q": "PCM650"})
+        self.assertContains(listing, "SKU: PCM650")
+        self.assertContains(listing, "Medicine")
+        self.assertNotContains(listing, "No Code One")
 
 
 @skipUnlessDBFeature("has_select_for_update")

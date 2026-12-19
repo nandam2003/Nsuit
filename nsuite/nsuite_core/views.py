@@ -3,10 +3,13 @@ from datetime import timedelta
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import SuspiciousOperation
+from django.http import QueryDict
 from django.utils import timezone
 from django.views.generic import TemplateView
 from nmed.inventory.alerts import expiry_counts
 from nmed.inventory.models import Batch
+from nmed.reports.pnl_service import expenses_for_range, pnl_for_range
+from nmed.reports.views import _pnl_range
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
@@ -35,6 +38,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         ctx["critical_count"] = counts.critical
         ctx["short_count"] = counts.short
         ctx["low_stock_count"] = counts.low_stock
+        if self.request.user.can_manage_payments or self.request.user.is_superuser:
+            period, start, end = _pnl_range(QueryDict("period=6m"), default="6m")
+            ctx["insight_period"] = period
+            ctx["insight_start"] = start
+            ctx["insight_end"] = end
+            ctx["pnl_summary"] = pnl_for_range(tenant.pk, start, end)
+            ctx["expense_summary"] = expenses_for_range(tenant.pk, start, end)
         return ctx
 
 

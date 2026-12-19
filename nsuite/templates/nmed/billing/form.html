@@ -4,18 +4,13 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <div class="page-header__title">Create Sales Bill</div>
+    <h1 class="page-header__title">Create Sales Bill</h1>
     <div class="page-header__sub">
       Saving finalises the invoice, deducts stock and posts the customer ledger.
       Batches are ordered by earliest expiry (FEFO).
     </div>
   </div>
   <div class="page-header__actions">
-    <span class="text-sm text-muted">
-      <kbd class="kbd">F2</kbd> Product search &nbsp;
-      <kbd class="kbd">Enter</kbd> Next field &nbsp;
-      <kbd class="kbd">Alt+S</kbd> Finalise
-    </span>
     <a href="{% url 'sales_list' %}" class="btn btn-ghost">Cancel</a>
   </div>
 </div>
@@ -24,8 +19,10 @@
   {% csrf_token %}
 
   <!-- Header fields -->
-  <div class="card" style="margin-bottom:1rem">
-    <div class="card__header"><div class="card__title">Invoice Header</div></div>
+  <div class="card" style="margin-bottom:1.1rem;padding:1.25rem 1.4rem">
+    <div class="card__header" style="margin-bottom:1rem;padding-bottom:.75rem">
+      <div class="card__title">Invoice Header</div>
+    </div>
     {% if form.non_field_errors %}
     <div class="alert alert-danger" role="alert" style="margin-bottom:1rem">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
@@ -35,7 +32,7 @@
     <div class="form-row">
       {% for field in form %}
         {% if field.name == "customer" %}
-        <div class="form-group" style="grid-column:span 2">
+        <div class="form-group" style="grid-column:span 2;margin-bottom:.6rem">
           <label for="customer-search">Customer</label>
           <div class="combo" id="customer-combo">
             <input
@@ -48,7 +45,7 @@
           {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
         </div>
         {% elif not field.is_hidden %}
-        <div class="form-group">
+        <div class="form-group" style="margin-bottom:.6rem">
           {{ field.label_tag }} {{ field }}
           {% if field.help_text %}<div class="form-hint">{{ field.help_text }}</div>{% endif %}
           {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
@@ -60,58 +57,142 @@
     </div>
   </div>
 
-  <!-- Line items -->
-  <div class="card" style="margin-bottom:1rem">
-    <div class="card__header">
-      <div class="card__title">Line Items</div>
+  <!-- Line items (compact spreadsheet table) -->
+  <div class="card" style="margin-bottom:1.1rem;padding:1.25rem 1.4rem">
+    <div class="card__header" style="margin-bottom:.9rem;padding-bottom:.75rem">
+      <div>
+        <div class="card__title">Line Items</div>
+        <div class="card__subtitle">Type a product short code and press <kbd class="kbd">Enter</kbd> to add fast, or search by name</div>
+      </div>
       <button type="button" id="add-line" class="btn btn-outline btn-sm">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Add Item
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add Line
       </button>
     </div>
 
     {{ formset.management_form }}
     {% if formset.non_form_errors %}
-    <div class="alert alert-danger" role="alert">
+    <div class="alert alert-danger" role="alert" style="margin-bottom:.75rem">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/></svg>
       <div>{% for e in formset.non_form_errors %}{{ e }}{% endfor %}</div>
     </div>
     {% endif %}
 
-    <div id="sales-lines">
-      {% for line in formset %}
-      <div class="item-fieldset">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
-          <div class="item-fieldset__legend">Item {{ forloop.counter }}</div>
-          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
-        </div>
-        <div class="form-row" style="margin-top:.6rem">
-          {{ line.as_p }}
-        </div>
-        <div class="available-stock text-sm text-muted" aria-live="polite"></div>
-      </div>
-      {% endfor %}
+    <div class="entry-scroll-note" aria-hidden="true">
+      <span>&harr; Scroll table horizontally if needed to view all columns.</span>
+    </div>
+    <div class="entry-table-wrap">
+      <table class="entry-table" id="sales-lines-table">
+        <colgroup>
+          <col style="width:42px">
+          <col style="width:112px">
+          <col style="width:280px">
+          <col style="width:250px">
+          <col style="width:88px">
+          <col style="width:82px">
+          <col style="width:114px">
+          <col style="width:90px">
+          <col style="width:114px">
+          <col style="width:46px">
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="entry-sticky-left">#</th>
+            <th>Code</th>
+            <th>Product</th>
+            <th>Batch (FEFO)</th>
+            <th style="text-align:right">Qty</th>
+            <th style="text-align:right">Free</th>
+            <th style="text-align:right">Rate (&#8377;)</th>
+            <th style="text-align:right">Dis %</th>
+            <th style="text-align:right">Amt (&#8377;)</th>
+            <th class="entry-sticky-right"></th>
+          </tr>
+        </thead>
+        {% for line in formset %}
+        <tbody class="entry-row-group">
+          <tr class="entry-row-main">
+            <td class="entry-row-num">{{ forloop.counter }}</td>
+            <td><input type="text" class="entry-code-input" placeholder="Code" autocomplete="off" aria-label="Product short code"></td>
+            <td>{{ line.product }}</td>
+            <td class="entry-batch-cell">
+              {{ line.batch }}
+              <span class="entry-kit-badge badge badge-blue" style="display:none">FEFO kit</span>
+            </td>
+            <td>{{ line.quantity }}</td>
+            <td>{{ line.free_quantity }}</td>
+            <td>{{ line.rate }}</td>
+            <td>{{ line.discount_pct }}</td>
+            <td class="entry-amt line-amount">0.00</td>
+            <td class="entry-action-cell">
+              <button type="button" class="remove-line btn btn-ghost" title="Remove row" aria-label="Remove item">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </td>
+          </tr>
+          <tr class="entry-row-meta"{% if not line.errors %} style="display:none"{% endif %}>
+            <td colspan="10">
+              <span class="available-stock entry-hint" aria-live="polite"></span>
+              {% if line.errors %}
+                <span class="entry-errors" role="alert">
+                  {% for field in line %}{% for error in field.errors %}<strong>{{ field.label }}:</strong> {{ error }} {% endfor %}{% endfor %}
+                  {% for error in line.non_field_errors %}{{ error }} {% endfor %}
+                </span>
+              {% endif %}
+            </td>
+          </tr>
+        </tbody>
+        {% endfor %}
+      </table>
     </div>
 
     <template id="empty-line">
-      <div class="item-fieldset">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
-          <div class="item-fieldset__legend">Item</div>
-          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
-        </div>
-        <div class="form-row" style="margin-top:.6rem">
-          {{ formset.empty_form.as_p }}
-        </div>
-        <div class="available-stock text-sm text-muted" aria-live="polite"></div>
-      </div>
+      <tbody class="entry-row-group">
+        <tr class="entry-row-main">
+          <td class="entry-row-num"></td>
+          <td><input type="text" class="entry-code-input" placeholder="Code" autocomplete="off" aria-label="Product short code"></td>
+          <td>{{ formset.empty_form.product }}</td>
+          <td class="entry-batch-cell">
+            {{ formset.empty_form.batch }}
+            <span class="entry-kit-badge badge badge-blue" style="display:none">FEFO kit</span>
+          </td>
+          <td>{{ formset.empty_form.quantity }}</td>
+          <td>{{ formset.empty_form.free_quantity }}</td>
+          <td>{{ formset.empty_form.rate }}</td>
+          <td>{{ formset.empty_form.discount_pct }}</td>
+          <td class="entry-amt line-amount">0.00</td>
+          <td class="entry-action-cell">
+            <button type="button" class="remove-line btn btn-ghost" title="Remove row" aria-label="Remove item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </td>
+        </tr>
+        <tr class="entry-row-meta" style="display:none">
+          <td colspan="10">
+            <span class="available-stock entry-hint" aria-live="polite"></span>
+          </td>
+        </tr>
+      </tbody>
     </template>
 
-    <div class="text-sm text-muted mt-1">At least one item is required.</div>
+    <div class="entry-toolbar">
+      <div class="shortcut-bar">
+        <span><kbd class="kbd">Code</kbd>+<kbd class="kbd">Enter</kbd> Quick pick</span>
+        <span><kbd class="kbd">F2</kbd> Search product</span>
+        <span><kbd class="kbd">Alt+N</kbd> Add line</span>
+        <span><kbd class="kbd">Enter</kbd> Next field / new line</span>
+        <span><kbd class="kbd">Alt+S</kbd> Finalise</span>
+      </div>
+      <div class="text-xs text-muted">At least one item is required. Amount column is pre-GST.</div>
+    </div>
   </div>
 
   <!-- Live estimate -->
-  <div class="card" style="margin-bottom:1rem">
-    <div class="card__header"><div class="card__title">Live Estimate</div><div class="text-xs text-muted">Updates as you type. Final invoice rechecks stock.</div></div>
+  <div class="card" style="margin-bottom:1.1rem;padding:1.25rem 1.4rem">
+    <div class="card__header" style="margin-bottom:.75rem;padding-bottom:.6rem">
+      <div class="card__title">Live Estimate</div>
+      <div class="text-xs text-muted">Updates as you type. Final invoice rechecks stock.</div>
+    </div>
     <div id="sales-preview" aria-live="polite">
       <div class="text-sm text-muted">Complete required fields to preview totals.</div>
     </div>
@@ -128,22 +209,38 @@
   </div>
 </form>
 
-<style>
-  .item-fieldset__legend { font-size:.78rem; font-weight:700; color:var(--text-s); text-transform:uppercase; letter-spacing:.05em; }
-  /* Override Django's as_p styling inside item rows */
-  #sales-lines p, #purchase-lines p { margin:.35rem 0; }
-  #sales-lines label, #purchase-lines label { margin-top:.5rem; font-size:.82rem; }
-</style>
-
 {% include "nmed/product_search_script.html" %}
 <script>
   const salesForm = document.getElementById("sales-form");
-  const salesLines = document.getElementById("sales-lines");
+  const salesTable = document.getElementById("sales-lines-table");
   const addLine = document.getElementById("add-line");
   const totalForms = document.getElementById("id_lines-TOTAL_FORMS");
   const preview = document.getElementById("sales-preview");
   let previewTimer;
   let previewGeneration = 0;
+
+  function rowGroups() {
+    return Array.from(salesTable.querySelectorAll("tbody.entry-row-group"));
+  }
+
+  function refreshMetaVisibility(row) {
+    const metaRow = row.querySelector("tr.entry-row-meta");
+    if (!metaRow) return;
+    const stockText = (row.querySelector(".available-stock")?.textContent || "").trim();
+    const hasErr = Boolean((row.querySelector(".entry-errors")?.textContent || "").trim());
+    metaRow.style.display = (stockText || hasErr) ? "" : "none";
+  }
+
+  function updateRowAmount(row) {
+    const qty = Number(row.querySelector("input[name$='-quantity']")?.value || 0);
+    const rate = Number(row.querySelector("input[name$='-rate']")?.value || 0);
+    const dis = Number(row.querySelector("input[name$='-discount_pct']")?.value || 0);
+    const gross = (isFinite(qty) && isFinite(rate)) ? Math.max(0, qty) * Math.max(0, rate) : 0;
+    const pct = isFinite(dis) ? Math.min(100, Math.max(0, dis)) : 0;
+    const amt = gross * (1 - pct / 100);
+    const cell = row.querySelector(".line-amount");
+    if (cell) cell.textContent = amt.toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  }
 
   function schedulePreview() {
     const generation = ++previewGeneration;
@@ -168,7 +265,7 @@
             <div class="preview-panel__item"><div class="preview-panel__k">SGST</div><div class="preview-panel__v">₹${data.sgst}</div></div>
             <div class="preview-panel__item"><div class="preview-panel__k">IGST</div><div class="preview-panel__v">₹${data.igst}</div></div>
             <div class="preview-panel__item"><div class="preview-panel__k">Round-off</div><div class="preview-panel__v">₹${data.round_off}</div></div>
-            <div class="preview-panel__item"><div class="preview-panel__k" style="color:#1a3a5c">Net</div><div class="preview-panel__v" style="font-size:1.1rem;color:#1a3a5c">₹${data.net}</div></div>
+            <div class="preview-panel__item"><div class="preview-panel__k" style="color:#0f172a">Net</div><div class="preview-panel__v" style="font-size:1.12rem;color:#2563eb">₹${data.net}</div></div>
             <div class="preview-panel__item"><div class="preview-panel__k">Customer balance</div><div class="preview-panel__v" style="font-size:.9rem">₹${data.projected_balance}</div></div>
           </div>
           ${warn}`;
@@ -180,19 +277,14 @@
     }, 350);
   }
 
-  // Single searchable combobox: tap to browse the full list, type to filter.
-  // Keeps the underlying native <select> (hidden) as the real form value.
+  // Single searchable combobox for customer selection
   function initSearchSelect(input, select, menu) {
     const options = Array.from(select.options).filter((o) => o.value !== "");
     let activeIndex = -1;
 
-    function matches(option, term) {
-      return option.text.toLocaleLowerCase().includes(term);
-    }
-
     function filteredList() {
       const term = input.value.trim().toLocaleLowerCase();
-      return term ? options.filter((o) => matches(o, term)) : options;
+      return term ? options.filter((o) => o.text.toLocaleLowerCase().includes(term)) : options;
     }
 
     function render(list) {
@@ -208,10 +300,7 @@
         item.setAttribute("role", "option");
         item.dataset.value = option.value;
         item.textContent = option.text;
-        item.addEventListener("mousedown", function (e) {
-          e.preventDefault();
-          choose(option);
-        });
+        item.addEventListener("mousedown", function (e) { e.preventDefault(); choose(option); });
         menu.appendChild(item);
       });
     }
@@ -241,14 +330,8 @@
       if (items[activeIndex]) items[activeIndex].scrollIntoView({ block: "nearest" });
     }
 
-    // Tap/focus always browses the full list; typing narrows it.
-    input.addEventListener("focus", function () {
-      openMenu(options);
-      input.select();
-    });
-    input.addEventListener("click", function () {
-      openMenu(options);
-    });
+    input.addEventListener("focus", function () { openMenu(options); input.select(); });
+    input.addEventListener("click", function () { openMenu(options); });
     input.addEventListener("input", function () {
       if (select.value) select.value = "";
       openMenu(filteredList());
@@ -257,20 +340,17 @@
       if (e.key === "ArrowDown") {
         e.preventDefault();
         if (menu.hidden) { openMenu(filteredList()); return; }
-        const count = menu.querySelectorAll(".combo__option").length;
-        activeIndex = Math.min(activeIndex + 1, count - 1);
+        activeIndex = Math.min(activeIndex + 1, menu.querySelectorAll(".combo__option").length - 1);
         highlight();
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         activeIndex = Math.max(activeIndex - 1, 0);
         highlight();
-      } else if (e.key === "Enter") {
-        if (!menu.hidden && activeIndex >= 0) {
-          e.preventDefault();
-          const active = menu.querySelectorAll(".combo__option")[activeIndex];
-          const option = options.find((o) => o.value === active.dataset.value);
-          if (option) choose(option);
-        }
+      } else if (e.key === "Enter" && !menu.hidden && activeIndex >= 0) {
+        e.preventDefault();
+        const active = menu.querySelectorAll(".combo__option")[activeIndex];
+        const option = options.find((o) => o.value === active.dataset.value);
+        if (option) choose(option);
       } else if (e.key === "Escape") {
         closeMenu();
       }
@@ -283,20 +363,18 @@
     if (preselected) input.value = preselected.text;
   }
 
-  function getProductComponents(fieldset) {
-    const product = fieldset.querySelector("select[name$='-product']");
+  function getProductComponents(row) {
+    const product = row.querySelector("select[name$='-product']");
     const sel = product && product.selectedOptions[0];
     if (!sel || !sel.value || sel.dataset.isComposite !== "true") return null;
     try { return JSON.parse(sel.dataset.components || "[]"); } catch (e) { return []; }
   }
 
-  function setDefaultRate(fieldset) {
-    const product = fieldset.querySelector("select[name$='-product']");
-    const batch = fieldset.querySelector("select[name$='-batch']");
-    const rate = fieldset.querySelector("input[name$='-rate']");
-    const comps = getProductComponents(fieldset);
+  function setDefaultRate(row) {
+    const batch = row.querySelector("select[name$='-batch']");
+    const rate = row.querySelector("input[name$='-rate']");
+    const comps = getProductComponents(row);
     if (comps && comps.length > 1) {
-      // Multi-component kit: sum(component.qty * first FEFO batch sale_rate)
       const allBatchOpts = batch._allOptions || Array.from(batch.options);
       let total = 0n;
       let valid = true;
@@ -307,54 +385,85 @@
         const scaled = BigInt(pieces[0]) * 10000n + BigInt((pieces[1] || "").padEnd(4, "0"));
         total += scaled * BigInt(c.qty);
       }
-      if (!valid) { rate.value = ""; return; }
-      rate.value = `${total / 10000n}.${String(total % 10000n).padStart(4, "0")}`;
+      rate.value = valid ? `${total / 10000n}.${String(total % 10000n).padStart(4, "0")}` : "";
+      updateRowAmount(row);
       return;
     }
     const option = batch.selectedOptions[0];
-    if (!option || !option.value) { rate.value = ""; return; }
+    if (!option || !option.value) { rate.value = ""; updateRowAmount(row); return; }
     const base = option.dataset.saleRate;
     if (!/^\d+(\.\d{1,4})?$/.test(base || "")) {
-      rate.value = ""; preview.innerHTML = `<div class="text-sm text-muted">Default rate unavailable; enter rate manually.</div>`; return;
+      rate.value = "";
+      preview.innerHTML = `<div class="text-sm text-muted">Default rate unavailable; enter rate manually.</div>`;
+      updateRowAmount(row);
+      return;
     }
     const pieces = base.split(".");
     const scaled = BigInt(pieces[0]) * 10000n + BigInt((pieces[1] || "").padEnd(4, "0"));
     const mult = (comps && comps.length === 1) ? BigInt(comps[0].qty) : 1n;
     const v = scaled * mult;
     rate.value = `${v / 10000n}.${String(v % 10000n).padStart(4, "0")}`;
+    updateRowAmount(row);
   }
 
-  function updateAvailableStock(fieldset) {
-    const product = fieldset.querySelector("select[name$='-product']");
-    const option = fieldset.querySelector("select[name$='-batch']").selectedOptions[0];
-    const stock = fieldset.querySelector(".available-stock");
-    const comps = getProductComponents(fieldset);
+  function updateAvailableStock(row) {
+    const product = row.querySelector("select[name$='-product']");
+    const batch = row.querySelector("select[name$='-batch']");
+    const option = batch.selectedOptions[0];
+    const stock = row.querySelector(".available-stock");
+    const comps = getProductComponents(row);
+    const validBatchCount = Array.from(batch.options).filter((o) => o.value).length;
+    stock.classList.remove("entry-hint--warn");
     if (comps && comps.length > 1) {
       const summary = comps.map((c) => `${c.qty} × ${c.name}`).join(" + ");
       stock.textContent = `Composite kit (FEFO auto-allocated): ${summary}`;
+      refreshMetaVisibility(row);
+      return;
+    }
+    if (!product || !product.value) {
+      stock.textContent = "";
+      refreshMetaVisibility(row);
       return;
     }
     if (!option || !option.value) {
-      if (comps && comps.length === 1) {
+      if (validBatchCount === 0) {
+        stock.textContent = comps && comps.length === 1
+          ? `No batch of ${comps[0].name} has at least ${comps[0].qty} ${comps[0].unit} in stock.`
+          : "No eligible in-stock batch available.";
+        stock.classList.add("entry-hint--warn");
+      } else if (comps && comps.length === 1) {
         stock.textContent = `Pack of ${comps[0].qty} × ${comps[0].name} — select a batch with at least ${comps[0].qty} ${comps[0].unit}`;
       } else {
         stock.textContent = "";
       }
+      refreshMetaVisibility(row);
       return;
     }
     const avail = Number(option.dataset.availableStock || 0);
+    const multiNote = validBatchCount > 1 ? ` · ${validBatchCount} batches available (earliest expiry preselected)` : "";
     if (comps && comps.length === 1) {
       const packs = Math.floor(avail / comps[0].qty);
-      stock.textContent = `Available stock: ${avail} ${option.dataset.unitLabel} (${packs} pack(s) of ${comps[0].qty})`;
+      stock.textContent = `Available: ${avail} ${option.dataset.unitLabel} (${packs} pack(s) of ${comps[0].qty})${multiNote}`;
     } else {
-      stock.textContent = `Available stock: ${avail} ${option.dataset.unitLabel} (when form loaded)`;
+      stock.textContent = `Available: ${avail} ${option.dataset.unitLabel}${multiNote}`;
     }
+    refreshMetaVisibility(row);
+  }
+
+  function focusAfterProduct(row) {
+    const batch = row.querySelector("select[name$='-batch']");
+    if (!batch || batch.style.display === "none" || batch.value) {
+      const qty = row.querySelector("input[name$='-quantity']");
+      if (qty) { qty.focus(); qty.select(); return; }
+    }
+    batch?.focus();
   }
 
   function initProductLine(row) {
     const product = row.querySelector("select[name$='-product']");
+    const codeInput = row.querySelector(".entry-code-input");
     const batch = row.querySelector("select[name$='-batch']");
-    const batchWrapper = batch.closest("p") || batch.parentElement;
+    const kitBadge = row.querySelector(".entry-kit-badge");
     const options = Array.from(batch.options);
     batch._allOptions = options;
     if (!product.value && batch.selectedOptions[0]?.value) {
@@ -365,33 +474,50 @@
       const comps = getProductComponents(row);
       if (comps && comps.length > 1) {
         batch.value = "";
-        if (batchWrapper) batchWrapper.style.display = "none";
+        batch.style.display = "none";
+        if (kitBadge) kitBadge.style.display = "";
         if (resetRate === true) setDefaultRate(row);
         updateAvailableStock(row);
         return;
       }
-      if (batchWrapper) batchWrapper.style.display = "";
+      batch.style.display = "";
+      if (kitBadge) kitBadge.style.display = "none";
       const targetProductId = (comps && comps.length === 1) ? comps[0].id : product.value;
       const minQty = (comps && comps.length === 1) ? comps[0].qty : 1;
-      batch.replaceChildren(...options.filter((option) => {
+      const eligible = options.filter((option) => {
         if (!option.value) return true;
         return option.dataset.productId === targetProductId && Number(option.dataset.availableStock || 0) >= minQty;
-      }));
-      batch.value = Array.from(batch.options).some((option) => option.value === selected) ? selected : "";
+      });
+      batch.replaceChildren(...eligible);
+      const validBatches = eligible.filter((option) => option.value);
+      const stillValid = Boolean(selected) && validBatches.some((option) => option.value === selected);
+      if (stillValid) {
+        batch.value = selected;
+      } else if (resetRate === true && validBatches.length > 0) {
+        batch.value = validBatches[0].value;
+      } else {
+        batch.value = "";
+      }
       if (resetRate === true && (!selected || batch.value !== selected)) setDefaultRate(row);
       updateAvailableStock(row);
     }
     product.addEventListener("change", function () { updateBatches(true); });
     updateBatches();
-    initProductSearch(product);
+    updateRowAmount(row);
+    initProductSearch(product, codeInput, {
+      onCodeMatched: function () { focusAfterProduct(row); },
+      placeholder: "Search product…",
+    });
   }
 
   salesForm.addEventListener("input", function (e) {
+    const row = e.target.closest("tbody.entry-row-group");
+    if (row) updateRowAmount(row);
     schedulePreview();
   });
   salesForm.addEventListener("change", function (e) {
     if (e.target.name.endsWith("-batch")) {
-      const row = e.target.closest(".item-fieldset");
+      const row = e.target.closest("tbody.entry-row-group");
       setDefaultRate(row);
       updateAvailableStock(row);
     }
@@ -399,17 +525,16 @@
   });
 
   function updateLines() {
-    const rows = Array.from(salesLines.querySelectorAll(".item-fieldset"));
+    const rows = rowGroups();
     rows.forEach(function (row, index) {
-      const legend = row.querySelector(".item-fieldset__legend");
-      if (legend) legend.textContent = `Item ${index + 1}`;
+      const num = row.querySelector(".entry-row-num");
+      if (num) num.textContent = String(index + 1);
       const removeBtn = row.querySelector(".remove-line");
       if (removeBtn) removeBtn.disabled = rows.length === 1;
-      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby],[aria-controls]").forEach(function (el) {
-        for (const attr of ["name","id","for","aria-describedby","aria-labelledby","aria-controls"]) {
+      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby]").forEach(function (el) {
+        for (const attr of ["name","id","for","aria-describedby","aria-labelledby"]) {
           if (el.hasAttribute(attr)) {
-            el.setAttribute(attr, el.getAttribute(attr)
-              .replace(/lines-\d+-/g, `lines-${index}-`));
+            el.setAttribute(attr, el.getAttribute(attr).replace(/lines-\d+-/g, `lines-${index}-`));
           }
         }
       });
@@ -421,26 +546,29 @@
   function appendLine() {
     const count = Number(totalForms.value);
     const html = document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count));
-    salesLines.insertAdjacentHTML("beforeend", html);
+    salesTable.insertAdjacentHTML("beforeend", html);
     updateLines();
-    initProductLine(salesLines.lastElementChild);
+    const last = rowGroups().at(-1);
+    initProductLine(last);
     schedulePreview();
-    salesLines.lastElementChild.querySelector(".product-search")?.focus();
+    last.querySelector(".entry-code-input")?.focus();
   }
 
   addLine.addEventListener("click", appendLine);
-  salesLines.addEventListener("click", function (e) {
+  salesTable.addEventListener("click", function (e) {
     const btn = e.target.closest(".remove-line");
     if (!btn || btn.disabled) return;
-    btn.closest(".item-fieldset").remove();
+    const row = btn.closest("tbody.entry-row-group");
+    row.querySelector("select[name$='-product']")?._destroyProductSearch?.();
+    row.remove();
     updateLines();
     schedulePreview();
   });
 
-  if (salesLines.querySelectorAll(".item-fieldset").length === 0) appendLine();
+  if (rowGroups().length === 0) appendLine();
   else {
     updateLines();
-    salesLines.querySelectorAll(".item-fieldset").forEach(initProductLine);
+    rowGroups().forEach(initProductLine);
   }
 
   initSearchSelect(document.getElementById("customer-search"), document.getElementById("id_customer"), document.getElementById("customer-menu"));
@@ -448,15 +576,29 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "F2") {
       e.preventDefault();
-      salesLines.querySelector(".product-search")?.focus();
+      const activeRow = document.activeElement?.closest("tbody.entry-row-group") || rowGroups()[0];
+      activeRow?.querySelector(".product-search")?.focus();
+    } else if (e.altKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      if (!addLine.disabled) appendLine();
     } else if (e.altKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       salesForm.requestSubmit();
     } else if (e.key === "Enter" && !e.defaultPrevented && e.target instanceof HTMLInputElement && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Pressing Enter on the last input of the last row appends a new line
+      const row = e.target.closest("tbody.entry-row-group");
+      if (row && e.target.name.endsWith("-discount_pct") && row === rowGroups().at(-1) && !addLine.disabled) {
+        e.preventDefault();
+        appendLine();
+        return;
+      }
       const fields = Array.from(salesForm.querySelectorAll("input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])"))
-        .filter((el) => !el.closest(".native-select-hidden"));
+        .filter((el) => !el.closest(".native-select-hidden") && el.offsetParent !== null);
       const idx = fields.indexOf(e.target);
-      if (idx >= 0 && idx < fields.length - 1) { e.preventDefault(); fields[idx + 1].focus(); }
+      if (idx >= 0 && idx < fields.length - 1) {
+        e.preventDefault();
+        fields[idx + 1].focus();
+      }
     }
   });
 </script>

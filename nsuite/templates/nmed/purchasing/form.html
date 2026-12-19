@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <div class="page-header__title">Record Purchase</div>
+    <h1 class="page-header__title">Record Purchase</h1>
     <div class="page-header__sub">Saving finalises the receipt, adds stock and posts the supplier ledger. Freight and adjustments attract no additional GST.</div>
   </div>
   <div class="page-header__actions">
@@ -12,12 +12,14 @@
   </div>
 </div>
 
-<form method="post">
+<form method="post" id="purchase-form">
   {% csrf_token %}
 
   <!-- Header -->
-  <div class="card" style="margin-bottom:1rem">
-    <div class="card__header"><div class="card__title">Purchase Header</div></div>
+  <div class="card" style="margin-bottom:1.1rem;padding:1.25rem 1.4rem">
+    <div class="card__header" style="margin-bottom:1rem;padding-bottom:.75rem">
+      <div class="card__title">Purchase Header</div>
+    </div>
     {% if form.non_field_errors %}
     <div class="alert alert-danger" role="alert" style="margin-bottom:1rem">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
@@ -27,7 +29,7 @@
     <div class="form-row">
       {% for field in form %}
         {% if not field.is_hidden %}
-        <div class="form-group">
+        <div class="form-group" style="margin-bottom:.6rem">
           {{ field.label_tag }} {{ field }}
           {% if field.help_text %}<div class="form-hint">{{ field.help_text }}</div>{% endif %}
           {% for error in field.errors %}<div class="form-error" role="alert">{{ error }}</div>{% endfor %}
@@ -37,80 +39,180 @@
     </div>
   </div>
 
-  <!-- Line items -->
-  <div class="card" style="margin-bottom:1rem">
-    <div class="card__header">
-      <div class="card__title">Line Items</div>
+  <!-- Line items (compact spreadsheet table) -->
+  <div class="card" style="margin-bottom:1.1rem;padding:1.25rem 1.4rem">
+    <div class="card__header" style="margin-bottom:.9rem;padding-bottom:.75rem">
+      <div>
+        <div class="card__title">Line Items</div>
+        <div class="card__subtitle">Type a product short code and press <kbd class="kbd">Enter</kbd> to jump straight to batch details. Leave Dis % or GST % blank for defaults.</div>
+      </div>
       <button type="button" id="add-line" class="btn btn-outline btn-sm">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        Add Item
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        Add Line
       </button>
     </div>
 
     {{ formset.management_form }}
     {% if formset.non_form_errors %}
-    <div class="alert alert-danger" role="alert">
+    <div class="alert alert-danger" role="alert" style="margin-bottom:.75rem">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="10"/></svg>
       <div>{% for e in formset.non_form_errors %}{{ e }}{% endfor %}</div>
     </div>
     {% endif %}
 
-    <div id="purchase-lines">
-      {% for line in formset %}
-      <div class="item-fieldset">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
-          <div class="item-fieldset__legend">Item {{ forloop.counter }}</div>
-          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
-        </div>
-        <div class="form-row">{{ line.as_p }}</div>
-        <div class="composite-unpack-hint text-sm text-muted"></div>
-      </div>
-      {% endfor %}
+    <div class="entry-scroll-note" aria-hidden="true">
+      <span>&harr; Scroll table horizontally to enter all columns comfortably (batch, expiry, MRP, rates, qty &amp; tax).</span>
+    </div>
+    <div class="entry-table-wrap">
+      <table class="entry-table" id="purchase-lines-table">
+        <colgroup>
+          <col style="width:42px">
+          <col style="width:110px">
+          <col style="width:260px">
+          <col style="width:148px">
+          <col style="width:156px">
+          <col style="width:108px">
+          <col style="width:114px">
+          <col style="width:116px">
+          <col style="width:88px">
+          <col style="width:82px">
+          <col style="width:88px">
+          <col style="width:92px">
+          <col style="width:46px">
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="entry-sticky-left">#</th>
+            <th>Code</th>
+            <th>Product</th>
+            <th>Batch No</th>
+            <th>Expiry</th>
+            <th style="text-align:right">MRP (&#8377;)</th>
+            <th style="text-align:right">Rate (&#8377;)</th>
+            <th style="text-align:right">Sale Rate</th>
+            <th style="text-align:right">Qty</th>
+            <th style="text-align:right">Free</th>
+            <th style="text-align:right">Dis %</th>
+            <th style="text-align:right">GST %</th>
+            <th class="entry-sticky-right"></th>
+          </tr>
+        </thead>
+        {% for line in formset %}
+        <tbody class="entry-row-group">
+          <tr class="entry-row-main">
+            <td class="entry-row-num">{{ forloop.counter }}</td>
+            <td><input type="text" class="entry-code-input" placeholder="Code" autocomplete="off" aria-label="Product short code"></td>
+            <td>{{ line.product }}</td>
+            <td>{{ line.batch_number }}</td>
+            <td>{{ line.expiry }}</td>
+            <td>{{ line.mrp }}</td>
+            <td>{{ line.purchase_rate }}</td>
+            <td>{{ line.sale_rate }}</td>
+            <td>{{ line.quantity }}</td>
+            <td>{{ line.free_quantity }}</td>
+            <td>{{ line.discount_pct }}</td>
+            <td>{{ line.gst_rate }}</td>
+            <td class="entry-action-cell">
+              <button type="button" class="remove-line btn btn-ghost" title="Remove row" aria-label="Remove item">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </td>
+          </tr>
+          <tr class="entry-row-meta"{% if not line.errors %} style="display:none"{% endif %}>
+            <td colspan="13">
+              <span class="composite-unpack-hint entry-hint"></span>
+              {% if line.errors %}
+                <span class="entry-errors" role="alert">
+                  {% for field in line %}{% for error in field.errors %}<strong>{{ field.label }}:</strong> {{ error }} {% endfor %}{% endfor %}
+                  {% for error in line.non_field_errors %}{{ error }} {% endfor %}
+                </span>
+              {% endif %}
+            </td>
+          </tr>
+        </tbody>
+        {% endfor %}
+      </table>
     </div>
 
     <template id="empty-line">
-      <div class="item-fieldset">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem">
-          <div class="item-fieldset__legend">Item</div>
-          <button type="button" class="remove-line btn btn-ghost btn-xs" style="color:var(--danger)">Remove item</button>
-        </div>
-        <div class="form-row">{{ formset.empty_form.as_p }}</div>
-        <div class="composite-unpack-hint text-sm text-muted"></div>
-      </div>
+      <tbody class="entry-row-group">
+        <tr class="entry-row-main">
+          <td class="entry-row-num"></td>
+          <td><input type="text" class="entry-code-input" placeholder="Code" autocomplete="off" aria-label="Product short code"></td>
+          <td>{{ formset.empty_form.product }}</td>
+          <td>{{ formset.empty_form.batch_number }}</td>
+          <td>{{ formset.empty_form.expiry }}</td>
+          <td>{{ formset.empty_form.mrp }}</td>
+          <td>{{ formset.empty_form.purchase_rate }}</td>
+          <td>{{ formset.empty_form.sale_rate }}</td>
+          <td>{{ formset.empty_form.quantity }}</td>
+          <td>{{ formset.empty_form.free_quantity }}</td>
+          <td>{{ formset.empty_form.discount_pct }}</td>
+          <td>{{ formset.empty_form.gst_rate }}</td>
+          <td class="entry-action-cell">
+            <button type="button" class="remove-line btn btn-ghost" title="Remove row" aria-label="Remove item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </td>
+        </tr>
+        <tr class="entry-row-meta" style="display:none">
+          <td colspan="13">
+            <span class="composite-unpack-hint entry-hint"></span>
+          </td>
+        </tr>
+      </tbody>
     </template>
-    <div class="text-sm text-muted mt-1">At least one item is required.</div>
+
+    <div class="entry-toolbar">
+      <div class="shortcut-bar">
+        <span><kbd class="kbd">Code</kbd>+<kbd class="kbd">Enter</kbd> Quick pick</span>
+        <span><kbd class="kbd">F2</kbd> Search product</span>
+        <span><kbd class="kbd">Alt+N</kbd> Add line</span>
+        <span><kbd class="kbd">Enter</kbd> Next field / new line</span>
+        <span><kbd class="kbd">Alt+S</kbd> Finalise</span>
+      </div>
+      <div class="text-xs text-muted">At least one item is required.</div>
+    </div>
   </div>
 
-  <div style="display:flex;gap:.75rem">
+  <div style="display:flex;gap:.75rem;align-items:center">
     <button type="submit" class="btn btn-primary" style="padding:.65rem 1.5rem">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
       Finalise Purchase
     </button>
     <a href="{% url 'purchase_list' %}" class="btn btn-ghost">Cancel</a>
+    <span class="text-xs text-muted" style="margin-left:auto"><kbd class="kbd">Alt+S</kbd> to finalise</span>
   </div>
 </form>
 
-<style>
-  .item-fieldset__legend { font-size:.78rem; font-weight:700; color:var(--text-s); text-transform:uppercase; letter-spacing:.05em; }
-  #purchase-lines p { margin:.35rem 0; }
-  #purchase-lines label { margin-top:.5rem; font-size:.82rem; }
-</style>
-
 {% include "nmed/product_search_script.html" %}
 <script>
-  const purchaseLines = document.getElementById("purchase-lines");
+  const purchaseForm = document.getElementById("purchase-form");
+  const purchaseTable = document.getElementById("purchase-lines-table");
   const addLine = document.getElementById("add-line");
   const totalForms = document.getElementById("id_lines-TOTAL_FORMS");
 
+  function rowGroups() {
+    return Array.from(purchaseTable.querySelectorAll("tbody.entry-row-group"));
+  }
+
+  function refreshMetaVisibility(row) {
+    const metaRow = row.querySelector("tr.entry-row-meta");
+    if (!metaRow) return;
+    const hintText = (row.querySelector(".composite-unpack-hint")?.textContent || "").trim();
+    const hasErr = Boolean((row.querySelector(".entry-errors")?.textContent || "").trim());
+    metaRow.style.display = (hintText || hasErr) ? "" : "none";
+  }
+
   function updateLines() {
-    const rows = Array.from(purchaseLines.querySelectorAll(".item-fieldset"));
+    const rows = rowGroups();
     rows.forEach(function (row, index) {
-      const legend = row.querySelector(".item-fieldset__legend");
-      if (legend) legend.textContent = `Item ${index + 1}`;
+      const num = row.querySelector(".entry-row-num");
+      if (num) num.textContent = String(index + 1);
       const removeBtn = row.querySelector(".remove-line");
       if (removeBtn) removeBtn.disabled = rows.length === 1;
-      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby],[aria-controls]").forEach(function (el) {
-        for (const attr of ["name","id","for","aria-describedby","aria-labelledby","aria-controls"]) {
+      row.querySelectorAll("[name],[id],[for],[aria-describedby],[aria-labelledby]").forEach(function (el) {
+        for (const attr of ["name","id","for","aria-describedby","aria-labelledby"]) {
           if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).replace(/lines-\d+-/g, `lines-${index}-`));
         }
       });
@@ -119,12 +221,22 @@
     addLine.disabled = rows.length >= 100;
   }
 
-  function updateCompositeHint(fieldset) {
-    const product = fieldset.querySelector("select[name$='-product']");
-    const hint = fieldset.querySelector(".composite-unpack-hint");
+  function updateCompositeHint(row) {
+    const product = row.querySelector("select[name$='-product']");
+    const hint = row.querySelector(".composite-unpack-hint");
+    const gstInput = row.querySelector("input[name$='-gst_rate']");
     if (!product || !hint) return;
     const sel = product.selectedOptions[0];
-    if (!sel || !sel.value) { hint.textContent = ""; return; }
+    hint.classList.remove("entry-hint--warn");
+    if (!sel || !sel.value) {
+      hint.textContent = "";
+      if (gstInput) gstInput.placeholder = "";
+      refreshMetaVisibility(row);
+      return;
+    }
+    if (gstInput && sel.dataset.gstRate) {
+      gstInput.placeholder = sel.dataset.gstRate;
+    }
     if (sel.dataset.isComposite === "true") {
       try {
         const comps = JSON.parse(sel.dataset.components || "[]");
@@ -133,40 +245,82 @@
           hint.textContent = `Unpacks on receipt: each unit adds ${c.qty} × ${c.name} to its batch (rate & MRP divided by ${c.qty}).`;
         } else {
           hint.textContent = "Multi-component combos cannot be purchased directly; purchase individual component items.";
+          hint.classList.add("entry-hint--warn");
         }
       } catch (e) { hint.textContent = ""; }
     } else {
       const unit = sel.dataset.unitLabel;
       hint.textContent = unit ? `Stocked directly in: ${unit}` : "";
     }
+    refreshMetaVisibility(row);
+  }
+
+  function initPurchaseRow(row) {
+    const product = row.querySelector("select[name$='-product']");
+    const codeInput = row.querySelector(".entry-code-input");
+    updateCompositeHint(row);
+    initProductSearch(product, codeInput, {
+      onCodeMatched: function () {
+        row.querySelector("input[name$='-batch_number']")?.focus();
+      },
+      placeholder: "Search product…",
+    });
   }
 
   function appendLine() {
     const count = Number(totalForms.value);
-    purchaseLines.insertAdjacentHTML("beforeend", document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count)));
+    purchaseTable.insertAdjacentHTML("beforeend", document.getElementById("empty-line").innerHTML.replaceAll("__prefix__", String(count)));
     updateLines();
-    updateCompositeHint(purchaseLines.lastElementChild);
-    initProductSearch(purchaseLines.lastElementChild.querySelector("select[name$='-product']"));
+    const last = rowGroups().at(-1);
+    initPurchaseRow(last);
+    last.querySelector(".entry-code-input")?.focus();
   }
 
   addLine.addEventListener("click", appendLine);
-  purchaseLines.addEventListener("change", function (e) {
-    if (e.target.name.endsWith("-product")) updateCompositeHint(e.target.closest(".item-fieldset"));
+  purchaseTable.addEventListener("change", function (e) {
+    if (e.target.name.endsWith("-product")) updateCompositeHint(e.target.closest("tbody.entry-row-group"));
   });
-  purchaseLines.addEventListener("click", function (e) {
+  purchaseTable.addEventListener("click", function (e) {
     const btn = e.target.closest(".remove-line");
     if (!btn || btn.disabled) return;
-    btn.closest(".item-fieldset").remove();
+    const row = btn.closest("tbody.entry-row-group");
+    row.querySelector("select[name$='-product']")?._destroyProductSearch?.();
+    row.remove();
     updateLines();
   });
 
-  if (purchaseLines.querySelectorAll(".item-fieldset").length === 0) appendLine();
+  if (rowGroups().length === 0) appendLine();
   else {
     updateLines();
-    purchaseLines.querySelectorAll(".item-fieldset").forEach(function (row) {
-      updateCompositeHint(row);
-      initProductSearch(row.querySelector("select[name$='-product']"));
-    });
+    rowGroups().forEach(initPurchaseRow);
   }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "F2") {
+      e.preventDefault();
+      const activeRow = document.activeElement?.closest("tbody.entry-row-group") || rowGroups()[0];
+      activeRow?.querySelector(".product-search")?.focus();
+    } else if (e.altKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      if (!addLine.disabled) appendLine();
+    } else if (e.altKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      purchaseForm.requestSubmit();
+    } else if (e.key === "Enter" && !e.defaultPrevented && e.target instanceof HTMLInputElement && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const row = e.target.closest("tbody.entry-row-group");
+      if (row && e.target.name.endsWith("-gst_rate") && row === rowGroups().at(-1) && !addLine.disabled) {
+        e.preventDefault();
+        appendLine();
+        return;
+      }
+      const fields = Array.from(purchaseForm.querySelectorAll("input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])"))
+        .filter((el) => !el.closest(".native-select-hidden") && el.offsetParent !== null);
+      const idx = fields.indexOf(e.target);
+      if (idx >= 0 && idx < fields.length - 1) {
+        e.preventDefault();
+        fields[idx + 1].focus();
+      }
+    }
+  });
 </script>
 {% endblock %}

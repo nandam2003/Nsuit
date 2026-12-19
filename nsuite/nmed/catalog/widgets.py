@@ -27,6 +27,8 @@ class ProductSelect(forms.Select):
                     option["label"] = f"{label} [{product.unit_label}]"
             option["attrs"].update({
                 "data-unit-label": unit,
+                "data-short-code": product.short_code or "",
+                "data-gst-rate": str(product.gst_rate),
                 "data-is-composite": "true" if product.is_composite else "false",
                 "data-components": json.dumps(comps),
             })
