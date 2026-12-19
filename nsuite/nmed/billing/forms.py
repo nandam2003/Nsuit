@@ -125,7 +125,7 @@ class SalesLineForm(forms.Form):
                 product__tenant_id=get_current_tenant_id(),
             )
             .select_related("tenant", "product", "product__manufacturer", "product__hsn")
-            .order_by("expiry_date", "product__name", "batch_number")
+            .order_by("expiry_date", "created_at", "product__name", "batch_number")
         )
 
     def clean(self):

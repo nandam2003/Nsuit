@@ -230,6 +230,11 @@ class PurchaseViewsTests(TestCase):
         self.assertContains(response, "Remove item")
         self.assertContains(response, "At least one item is required.")
         self.assertContains(response, 'data-unit-label="Strip"')
+        self.assertContains(response, 'id="purchase-lines-table"')
+        self.assertContains(response, 'class="entry-code-input"')
+        self.assertContains(response, "data-short-code=")
+        self.assertContains(response, "data-gst-rate=")
+        self.assertNotContains(response, 'class="item-fieldset"')
         discount = response.context["formset"].forms[0]["discount_pct"]
         self.assertFalse(discount.field.required)
         self.assertNotIn("required", str(discount))
@@ -264,7 +269,7 @@ class PurchaseViewsTests(TestCase):
         self.assertEqual(Batch.unscoped_objects.get().expiry_date, date(2030, 8, 15))
         self.assertEqual(PurchaseItem.unscoped_objects.get().expiry_date, date(2030, 8, 15))
         self.assertContains(self.client.get(reverse("purchase_detail", args=[invoice.pk])), "15/08/2030")
-        self.assertContains(self.client.get(reverse("batch_list")), "15/08/2030")
+        self.assertContains(self.client.get(reverse("inventory_product", args=[self.product.pk])), "15/08/2030")
         self.assertContains(self.client.get(reverse("sales_create")), "15/08/2030")
 
     def test_purchase_prices_follow_through_to_sales(self):

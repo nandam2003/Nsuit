@@ -1,7 +1,7 @@
 # NMed implementation handoff
 
-Last updated: 2026-12-15 (standard & composite item inventory model,
-unpack-on-receipt purchasing, composite-aware billing, and nested UI). This is
+Last updated: 2026-12-19 (customizable product short codes and compact
+line-by-line spreadsheet entry tables for Sales & Purchase bills). This is
 a development handoff, not a claim that the application is ready for medical,
 inventory, accounting, or GST use.
 
@@ -321,6 +321,140 @@ catalog, inventory, purchasing, billing, returns, reports, REST API, and UI:
     guarded item tables).
   - Verified: `ruff check .` (0 errors), SQLite test suite (166 passed, 9 skipped),
     and PostgreSQL test suite (174 passed, including all concurrency tests).
+
+## Dashboard insights redesign & sidebar reorganization (2026-12-19)
+
+- **Expenses & P&L insight data (`nmed/reports/pnl_service.py`, `nmed/reports/views.py`, `nsuite_core/views.py`)**:
+  - Added `ExpenseSummary` and `expenses_for_range(tenant_id, start, end)` computing
+    finalised purchase spend less purchase debit notes: net purchases (goods,
+    tax-exclusive), net input GST, freight & adjustments, total billed expenses
+    (`PurchaseInvoice.net_amount - PurchaseReturn.net_amount`), and separate
+    cash outflow (`PaymentVoucher` `PAYMENT` + `REFUND` sums) so cash payments
+    are not double-counted against billed purchases.
+  - Extended `PnlJsonView` (`/reports/pnl.json`) with `expenses` and
+    `summary.difference_pct` (keeping existing JSON keys intact).
+  - Updated `DashboardView` to pass server-rendered 6-month `pnl_summary`,
+    `expense_summary`, `insight_period`, `insight_start`, and `insight_end`
+    only for users with `can_manage_payments` or `is_superuser`.
+- **Reorganized LHS sidebar (`templates/core/base.html`)**:
+  - Replaced the flat Quick Actions / Setup / Stock / Transactions / Finance
+    groupings with domain-based sections:
+    - **Overview**: Dashboard.
+    - **Sales**: New Sales Bill (`.nav-item--action`, `can_post_invoices` or superuser), Sales Bills, Credit Notes, Customers.
+    - **Purchases**: Purchase Entry (`.nav-item--action`, `can_post_invoices` or superuser), Purchase Bills, Debit Notes, Suppliers, Manufacturers.
+    - **Inventory**: Stock & Batches, Medicines & Products, Tax Codes, Opening Stock (`user.is_admin`).
+    - **Reports** (`can_manage_payments` or superuser): Reports & Exports, Profit & Loss, Payments & Receipts, Receivables & Payables.
+    - **Settings** (`user.is_admin`): Organization Profile.
+  - Fixed the `nav_product` → `nav_products` block-name mismatch so product
+    list/form pages highlight in the sidebar, and updated `pnl.html` to set
+    `nav_pnl` active.
+  - Added responsive CSS for `.insights-grid`, `.insight-card`, `.kpi-strip`,
+    `.expense-bar`, `.expense-list`, and `.expense-cash`.
+- **Redesigned dashboard (`templates/core/dashboard.html`)**:
+  - Removed the large top "Create Sales Bill" / "Record Purchase" hero cards and
+    the redundant workspace quick-link grid that duplicated sidebar navigation.
+  - Added a clean Dashboard header with organization name and inline reporting
+    period selector (`#dash-pnl-filter`, shared by both financial widgets) for
+    users with `can_manage_payments` or `is_superuser`.
+  - Placed a 2-column `.insights-grid` at the top:
+    - **Profit & Loss widget**: server-rendered Net Sales, Net Purchases, and
+      Sales − Purchases KPI tiles (with `% of net sales`), Chart.js bar chart
+      (`#dash-pnl-chart`), link to full report, and tax-exclusive disclaimer.
+    - **Total Expenses widget** (`#dash-expenses-card`): headline billed
+      purchase spend less debit notes, proportional stacked breakdown bar,
+      goods/GST/freight line items, separate Cash Disbursed box (supplier
+      payments + customer refunds with voucher links), and a clear footnote
+      noting that operating expenses (rent, salaries, utilities) are not yet
+      tracked separately.
+  - Preserved the 4-card stock-alert KPI strip and expiring-batches table below.
+  - Readonly/billing-only users see the clean header ("Stock health and expiry
+    overview"), stock KPIs, and expiring-batches table with no financial widgets.
+- **Verification**:
+  - Added `test_dashboard_insights_expenses_and_sidebar` in `nmed/reports/tests.py`.
+  - `ruff check d:\NSuit` passed (0 errors); `manage.py check --settings=config.settings.test` passed (0 issues).
+  - SQLite tests passed: `nmed.reports` (14/14 after final assertion update); full targeted run across `nmed.reports`, `nsuite_core`, and `nmed.inventory` passed 55/56 before fixing the test's CSS substring match for `hero-card` (1 skipped).
+
+- **Visual polish pass (2026-12-19)**:
+  - Refined design tokens in `base.html`: deeper slate-navy top bar and sidebar
+    (`#0d1b30` / `#112138`), cool `#f4f7fb` canvas, crisper `.75rem` card radii
+    and soft layered shadows, and soft-slate table headers (`#f8fafc`).
+  - Added a working top-bar search box submitting to `product_list?q=...`, user
+    initials avatar circle, admin settings gear icon linking to `tenant_profile`,
+    and updated medical pulse-cross brand mark.
+  - Updated sidebar action buttons (`New Sales Bill`, `Purchase Entry`) to a
+    quieter translucent dark-glass style.
+  - Refined `dashboard.html` header with pill-styled `Period:` dropdown and
+    period-synced `Export Report` button (`pnl_csv`).
+  - Styled the 3 P&L KPI tiles with mint (Net Sales), indigo (Net Purchases),
+    and emerald/rose (Sales − Purchases with rounded `% of net sales` pill badge)
+    tints, and formatted negative values as `-₹...` both server-side and in JS.
+  - Updated the Chart.js bar palette to sky blue (`#29a8e0`), warm amber
+    (`#fb923c`), and emerald/coral (`#10b981` / `#f87171`), with rounded bars
+    and clean legend-free layout.
+  - Restyled the Total Expenses bill badge (`.badge-soft-blue`), sky-blue cash
+    disbursed box, 4-column stock health cards with `View →` links (including
+    Low Stock Items → `inventory_list`), and green `In stock` badge in the
+    expiring-batches table.
+  - Re-verified: `ruff check d:\NSuit` (0 errors), `manage.py check` (0 issues),
+    and SQLite tests across `nmed.reports`, `nsuite_core`, and `nmed.inventory`
+    (55 passed, 1 skipped).
+
+## Customizable product short codes & line-by-line entry UI (2026-12-19)
+
+- **Product short codes (`nmed/catalog/`, `nsuite_core/api.py`)**:
+  - Added optional `Product.short_code` (`max_length=20`, blank default) with
+    index `(tenant, short_code)` and conditional unique constraint
+    `unique_product_short_code_per_tenant` (`short_code != ""`).
+  - `ProductForm.clean_short_code` trims, uppercases, and validates
+    case-insensitive uniqueness per tenant while allowing multiple blank codes.
+  - Added `short_code` to `ProductListView.search_fields`, rendered a dedicated
+    `Code` column with `.code-pill` badges in `product_list.html`, exposed
+    `data-short-code` and `data-gst-rate` in `ProductSelect`, and included
+    `short_code` in `ProductSerializer`.
+  - Generated and applied `catalog.0003_product_short_code` to `nsuite_dev`.
+- **Shared compact entry-table & floating quick-pick helper (`base.html`, `product_search_script.html`)**:
+  - Added `.entry-table-wrap`, `.entry-table`, `.entry-row-group`,
+    `.entry-code-input`, `.entry-row-meta`, `.shortcut-bar`, `.code-pill`,
+    `.combo__code-badge`, and `.combo__menu--floating` CSS classes.
+  - Upgraded `initProductSearch(select, codeInput, opts)` so dropdown menus
+    float cleanly via viewport coordinates (never clipped by horizontal table
+    scrolling), open **live while typing in the `Code` input** (anchored to
+    whichever box is active), match exact/prefix short codes first (plus name
+    and manufacturer fallback), support `ArrowUp`/`ArrowDown`/`Enter`/`Esc`,
+    display `[CODE]` badges, sync `codeInput` bidirectionally, and flash/focus
+    the next field on match.
+- **Sales Bill & Purchase Entry tables (`billing/form.html`, `purchasing/form.html`)**:
+  - Replaced tall stacked `.item-fieldset` rectangles with single-line
+    horizontally scrollable spreadsheet tables (`#sales-lines-table` ~1208px,
+    `#purchase-lines-table` ~1440px) using `table-layout: fixed`, explicit
+    `<colgroup>` widths, sticky `#` (left) and remove (right) columns, visible
+    horizontal scrollbars, `scroll-margin: 0 58px` so focused inputs never hide
+    under sticky columns, and `38px` tall inputs. Each line uses one
+    `<tbody class="entry-row-group">` with an optional collapsible meta/error
+    sub-row.
+  - Sales columns: `#`, `Code`, `Product`, `Batch (FEFO)`, `Qty`, `Free`,
+    `Rate (₹)`, `Dis %`, live pre-GST `Amt (₹)`, and remove button.
+  - Purchase columns: `#`, `Code`, `Product`, `Batch No`, `Expiry`, `MRP`,
+    `Rate`, `Sale Rate`, `Qty`, `Free`, `Dis %`, `GST %` (placeholder dynamically
+    shows product's default GST rate), and remove button.
+  - Fixed CSS specificity so `.entry-table select` never overrides
+    `.native-select-hidden` (`display: none !important` + `:not(.native-select-hidden)`),
+    leaving only the single searchable product input per row.
+  - Sales Bill now automatically preselects the first eligible batch (FEFO by
+    `expiry_date`, with FIFO `created_at` tie-breaker), fills its default sale
+    rate, shows when multiple batches exist or none are in stock, and jumps
+    focus straight to `Qty` after code/Enter product selection.
+  - Power-user keyboard workflow: `Code` + `Enter` picks product, preselects
+    earliest batch, and jumps to `Qty` (Sales) or `Batch No` (Purchase); `Enter` on the last input of the last row appends a new
+    row and focuses its `Code` input; `F2` searches product on active row;
+    `Alt+N` adds a line; `Alt+S` finalises.
+- **Verification**:
+  - Added `test_product_short_code_normalization_uniqueness_and_search` in
+    `nmed/catalog/test_masters.py` and line-table assertions in
+    `nmed/billing/test_services.py` and `nmed/purchasing/tests.py`.
+  - `ruff check d:\NSuit` passed (0 errors); `manage.py check --settings=config.settings.test` passed (0 issues).
+  - SQLite tests across `nmed.catalog`, `nmed.billing`, `nmed.purchasing`, and
+    `nsuite_core` passed (118 run, OK, 5 skipped).
 
 ## Suggested next steps
 

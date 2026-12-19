@@ -1,69 +1,185 @@
 <script>
-  function initProductSearch(select) {
+  // Shared product search & customizable short-code quick-entry helper.
+  // Supports:
+  //   - Exact short-code match on Enter/Tab in the row's Code input
+  //   - Instant dropdown search matching short code, product name, or manufacturer
+  //   - Floating menu positioned via viewport coordinates so table overflow never clips it
+  function initProductSearch(select, codeInput, opts) {
+    if (!select || select.dataset.searchInitialized === "true") return;
+    select.dataset.searchInitialized = "true";
+    const settings = Object.assign({
+      onCodeMatched: null,
+      placeholder: "Search by name or code…",
+    }, opts || {});
+
     const options = Array.from(select.options).filter((option) => option.value);
     const wrapper = document.createElement("div");
     wrapper.className = "combo";
+
     const input = document.createElement("input");
     input.type = "search";
     input.id = select.id + "-search";
     input.className = "form-control combo__input product-search";
     input.autocomplete = "off";
-    input.placeholder = "Tap to browse, or type to search products";
+    input.placeholder = settings.placeholder;
     input.required = true;
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-expanded", "false");
     input.setAttribute("aria-autocomplete", "list");
+
     const menu = document.createElement("div");
     menu.id = select.id + "-menu";
-    menu.className = "combo__menu";
+    menu.className = "combo__menu combo__menu--floating";
     menu.setAttribute("role", "listbox");
     menu.hidden = true;
     input.setAttribute("aria-controls", menu.id);
+
     const label = select.parentElement.querySelector(`label[for="${select.id}"]`);
     if (label) label.htmlFor = input.id;
+
     select.before(wrapper);
-    wrapper.append(input, menu);
+    wrapper.append(input);
+    document.body.append(menu);
     select.classList.add("native-select-hidden");
     select.required = false;
+
     let activeIndex = -1;
+    let activeAnchor = input;
+
+    function positionMenu(anchorEl) {
+      const target = anchorEl || activeAnchor || input;
+      const rect = target.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const width = Math.max(rect.width, 320);
+      const maxWidth = Math.min(460, window.innerWidth - 16);
+      const clampedWidth = Math.min(width, maxWidth);
+      const left = Math.min(Math.max(8, rect.left), window.innerWidth - clampedWidth - 8);
+      menu.style.left = left + "px";
+      menu.style.width = clampedWidth + "px";
+      if (spaceBelow < 200 && spaceAbove > spaceBelow) {
+        menu.style.top = "auto";
+        menu.style.bottom = (window.innerHeight - rect.top + 4) + "px";
+        menu.style.maxHeight = Math.min(280, spaceAbove) + "px";
+      } else {
+        menu.style.bottom = "auto";
+        menu.style.top = (rect.bottom + 4) + "px";
+        menu.style.maxHeight = Math.min(280, Math.max(120, spaceBelow)) + "px";
+      }
+    }
 
     function close() {
       menu.hidden = true;
       input.setAttribute("aria-expanded", "false");
+      if (codeInput) codeInput.setAttribute("aria-expanded", "false");
       activeIndex = -1;
     }
 
-    function choose(option) {
+    function syncCodeFromSelect() {
+      if (!codeInput) return;
+      const sel = options.find((o) => o.value === select.value);
+      codeInput.value = sel ? (sel.dataset.shortCode || "") : "";
+      codeInput.classList.remove("is-invalid");
+      codeInput.setCustomValidity("");
+    }
+
+    function flashRow() {
+      const row = select.closest(".entry-row-group") || select.closest(".item-fieldset");
+      if (!row) return;
+      row.classList.remove("entry-row--flash");
+      void row.offsetWidth;
+      row.classList.add("entry-row--flash");
+      setTimeout(() => row.classList.remove("entry-row--flash"), 450);
+    }
+
+    function choose(option, fromCode) {
       select.value = option.value;
       input.value = option.text;
       input.setCustomValidity("");
+      if (codeInput) {
+        codeInput.value = option.dataset.shortCode || "";
+        codeInput.classList.remove("is-invalid");
+        codeInput.setCustomValidity("");
+      }
       close();
       select.dispatchEvent(new Event("change", {bubbles: true}));
+      if (fromCode) {
+        flashRow();
+        if (typeof settings.onCodeMatched === "function") settings.onCodeMatched(option);
+      }
     }
 
-    function open(all) {
-      const term = all ? "" : input.value.trim().toLocaleLowerCase();
-      const matches = options.filter((option) => option.text.toLocaleLowerCase().includes(term));
+    function filterOptions(term) {
+      if (!term) return options;
+      const exactCode = [];
+      const prefixCode = [];
+      const other = [];
+      options.forEach(function (option) {
+        const code = (option.dataset.shortCode || "").toLocaleLowerCase();
+        const text = option.text.toLocaleLowerCase();
+        if (code && code === term) exactCode.push(option);
+        else if (code && code.startsWith(term)) prefixCode.push(option);
+        else if (text.includes(term) || (code && code.includes(term))) other.push(option);
+      });
+      return exactCode.concat(prefixCode, other);
+    }
+
+    function open(all, customTerm, anchorEl) {
+      activeAnchor = anchorEl || input;
+      const rawTerm = all ? "" : (customTerm !== undefined ? customTerm : input.value).trim();
+      const term = rawTerm.toLocaleLowerCase();
+      const matches = filterOptions(term);
       menu.replaceChildren();
       activeIndex = -1;
       if (!matches.length) {
         const empty = document.createElement("div");
         empty.className = "combo__empty";
-        empty.textContent = "No matching products.";
+        empty.textContent = rawTerm ? `No products matching "${rawTerm}".` : "No matching products.";
         menu.appendChild(empty);
+      } else {
+        const fromCodeAnchor = Boolean(codeInput && activeAnchor === codeInput);
+        matches.slice(0, 80).forEach(function (option, idx) {
+          const item = document.createElement("div");
+          item.className = "combo__option combo__option--flex" + (option.value === select.value ? " combo__option--selected" : "");
+          item.setAttribute("role", "option");
+          item.dataset.value = option.value;
+          const code = option.dataset.shortCode || "";
+          if (code) {
+            const badge = document.createElement("span");
+            badge.className = "combo__code-badge";
+            badge.textContent = code;
+            item.appendChild(badge);
+          }
+          const labelSpan = document.createElement("span");
+          labelSpan.textContent = option.text;
+          item.appendChild(labelSpan);
+          item.addEventListener("mousedown", (event) => event.preventDefault());
+          item.addEventListener("click", () => choose(option, fromCodeAnchor));
+          menu.appendChild(item);
+          if (term && idx === 0) activeIndex = 0;
+        });
+        if (activeIndex === 0) {
+          menu.querySelector(".combo__option")?.classList.add("combo__option--active");
+        }
       }
-      matches.forEach(function (option) {
-        const item = document.createElement("div");
-        item.className = "combo__option" + (option.value === select.value ? " combo__option--selected" : "");
-        item.setAttribute("role", "option");
-        item.textContent = option.text;
-        item.addEventListener("mousedown", (event) => event.preventDefault());
-        item.addEventListener("click", () => choose(option));
-        menu.appendChild(item);
-      });
+      positionMenu(activeAnchor);
       menu.hidden = false;
-      input.setAttribute("aria-expanded", "true");
+      activeAnchor.setAttribute("aria-expanded", "true");
     }
+
+    // Keep floating menu anchored while open
+    function onWindowChange() {
+      if (!menu.hidden) positionMenu(activeAnchor);
+    }
+    window.addEventListener("resize", onWindowChange);
+    window.addEventListener("scroll", onWindowChange, true);
+
+    // Clean up detached floating menu when row is removed
+    select._destroyProductSearch = function () {
+      window.removeEventListener("resize", onWindowChange);
+      window.removeEventListener("scroll", onWindowChange, true);
+      menu.remove();
+    };
 
     input.addEventListener("focus", function () { open(true); input.select(); });
     input.addEventListener("click", () => open(Boolean(select.value)));
@@ -71,6 +187,7 @@
     input.addEventListener("input", function () {
       if (select.value) {
         select.value = "";
+        if (codeInput) codeInput.value = "";
         select.dispatchEvent(new Event("change", {bubbles: true}));
       }
       input.setCustomValidity(input.value ? "Select a product from the list." : "");
@@ -88,11 +205,135 @@
       } else if (event.key === "Enter" && !menu.hidden && activeIndex >= 0 && items[activeIndex]) {
         event.preventDefault();
         items[activeIndex].click();
+        if (typeof settings.onCodeMatched === "function") settings.onCodeMatched(select.selectedOptions[0]);
       } else if (event.key === "Escape") {
         close();
       }
     });
+
+    // Quick-entry short code input handler with live related product suggestions
+    if (codeInput) {
+      codeInput.setAttribute("role", "combobox");
+      codeInput.setAttribute("aria-expanded", "false");
+      codeInput.setAttribute("aria-autocomplete", "list");
+      codeInput.setAttribute("aria-controls", menu.id);
+
+      function tryMatchCode(jumpOnMatch) {
+        const raw = codeInput.value.trim();
+        if (!raw) {
+          codeInput.classList.remove("is-invalid");
+          codeInput.setCustomValidity("");
+          return false;
+        }
+        const term = raw.toLocaleLowerCase();
+        const exact = options.find((o) => (o.dataset.shortCode || "").toLocaleLowerCase() === term);
+        if (exact) {
+          choose(exact, jumpOnMatch);
+          return true;
+        }
+        const matches = filterOptions(term);
+        if (matches.length === 1 && jumpOnMatch) {
+          choose(matches[0], true);
+          return true;
+        }
+        if (matches.length > 0) {
+          codeInput.classList.remove("is-invalid");
+          codeInput.setCustomValidity("");
+          open(false, raw, codeInput);
+          return false;
+        }
+        codeInput.classList.add("is-invalid");
+        codeInput.setCustomValidity(`No product found with code "${raw.toUpperCase()}".`);
+        return false;
+      }
+
+      codeInput.addEventListener("input", function () {
+        const start = codeInput.selectionStart;
+        codeInput.value = codeInput.value.toUpperCase();
+        if (start !== null) codeInput.setSelectionRange(start, start);
+        codeInput.classList.remove("is-invalid");
+        codeInput.setCustomValidity("");
+        const raw = codeInput.value.trim();
+        if (raw) {
+          open(false, raw, codeInput);
+        } else {
+          close();
+        }
+      });
+      codeInput.addEventListener("focus", function () {
+        const raw = codeInput.value.trim();
+        if (raw) open(false, raw, codeInput);
+      });
+      codeInput.addEventListener("keydown", function (event) {
+        const items = Array.from(menu.querySelectorAll(".combo__option"));
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          if (menu.hidden || activeAnchor !== codeInput) {
+            open(!codeInput.value.trim(), codeInput.value.trim(), codeInput);
+            return;
+          }
+          if (!items.length) return;
+          activeIndex = event.key === "ArrowDown"
+            ? Math.min(activeIndex + 1, items.length - 1)
+            : Math.max(activeIndex - 1, 0);
+          items.forEach((item, index) => item.classList.toggle("combo__option--active", index === activeIndex));
+          if (items[activeIndex]) items[activeIndex].scrollIntoView({block: "nearest"});
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          // If the live suggestion menu is open with an active highlighted item, pick it!
+          if (!menu.hidden && activeAnchor === codeInput && activeIndex >= 0 && items[activeIndex]) {
+            const pickedVal = items[activeIndex].dataset.value;
+            const picked = options.find((o) => o.value === pickedVal);
+            if (picked) { choose(picked, true); return; }
+          }
+          const matched = tryMatchCode(true);
+          if (!matched) codeInput.reportValidity();
+        } else if (event.key === "Escape") {
+          close();
+        } else if (event.key === "Tab" && !event.shiftKey) {
+          const raw = codeInput.value.trim();
+          if (raw) {
+            const term = raw.toLocaleLowerCase();
+            const exact = options.find((o) => (o.dataset.shortCode || "").toLocaleLowerCase() === term);
+            if (exact && exact.value !== select.value) {
+              choose(exact, false);
+            }
+          }
+          close();
+        }
+      });
+      codeInput.addEventListener("blur", function () {
+        close();
+        const raw = codeInput.value.trim();
+        if (!raw) {
+          codeInput.classList.remove("is-invalid");
+          codeInput.setCustomValidity("");
+          return;
+        }
+        const term = raw.toLocaleLowerCase();
+        const exact = options.find((o) => (o.dataset.shortCode || "").toLocaleLowerCase() === term);
+        if (exact) {
+          if (exact.value !== select.value) choose(exact, false);
+          else {
+            codeInput.classList.remove("is-invalid");
+            codeInput.setCustomValidity("");
+          }
+        } else {
+          // Restore currently selected product code if user wandered off, otherwise flag invalid
+          const sel = options.find((o) => o.value === select.value);
+          if (sel) syncCodeFromSelect();
+          else {
+            codeInput.classList.add("is-invalid");
+            codeInput.setCustomValidity(`No product found with code "${raw.toUpperCase()}".`);
+          }
+        }
+      });
+    }
+
     const selected = options.find((option) => option.value === select.value);
-    if (selected) input.value = selected.text;
+    if (selected) {
+      input.value = selected.text;
+      if (codeInput) codeInput.value = selected.dataset.shortCode || "";
+    }
   }
 </script>

@@ -1,51 +1,339 @@
 {% extends "core/base.html" %}
-{% block title %}Inventory | NMed{% endblock %}
+{% block title %}Stock &amp; Batches | NMed{% endblock %}
 {% block nav_inventory %}active{% endblock %}
 {% block content %}
+
+<nav class="sb-breadcrumb" aria-label="Breadcrumb">
+  <a href="{% url 'dashboard' %}">Inventory Management</a>
+  <span aria-hidden="true">/</span>
+  <strong>Stock &amp; Batches</strong>
+</nav>
+
 <div class="page-header">
   <div>
-    <div class="page-header__title">Inventory</div>
-    <div class="page-header__sub">Stock by standard product</div>
+    <h1 class="page-header__title">Stock &amp; Batches</h1>
+    <div class="page-header__sub">Inventory &amp; Composite Pack Tracking</div>
   </div>
   <div class="page-header__actions">
+    <a href="{% url 'quarantined_stock_list' %}" class="btn btn-ghost btn-sm">Quarantine</a>
+    {% if user.is_admin %}
+    <a href="{% url 'opening_stock' %}" class="btn btn-outline btn-sm">Opening Stock</a>
+    {% endif %}
     {% if user.can_post_invoices or user.is_superuser %}
-    <a href="{% url 'purchase_create' %}" class="btn btn-primary btn-sm">Add Stock (Purchase)</a>
+    <a href="{% url 'purchase_create' %}" class="btn btn-outline btn-sm">Add Stock</a>
     {% endif %}
     {% if user.is_admin %}
-    <a href="{% url 'opening_stock' %}" class="btn btn-outline btn-sm">Enter Opening Stock</a>
+    <a href="{% url 'product_create' %}" class="btn btn-primary btn-sm">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Add New Item
+    </a>
     {% endif %}
-    <a href="{% url 'batch_list' %}" class="btn btn-ghost btn-sm">All Batches</a>
-    <a href="{% url 'quarantined_stock_list' %}" class="btn btn-ghost btn-sm">Quarantined Returns</a>
   </div>
 </div>
-<p class="text-muted">Totals include expired and quarantined batches; they may not be sellable. Returned stock held in quarantine is shown separately.</p>
-<div class="card" style="margin-bottom:1rem">
-  <form method="get" style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
-    <div class="search-bar" style="flex:1;max-width:320px">
-      <input name="q" value="{{ request.GET.q }}" placeholder="Search product…" aria-label="Search product">
+
+<!-- Filter toolbar -->
+<form method="get" class="sb-filter-bar" id="sb-filter-form" role="search">
+  <div class="sb-search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    <input name="q" value="{{ request.GET.q }}" placeholder="Search items, batches, SKU…" aria-label="Search items, batches, or SKU">
+  </div>
+
+  <div class="sb-select-pill">
+    <label for="sb-type" class="sb-select-pill__label">Item Type:</label>
+    <select id="sb-type" name="type" onchange="this.form.submit()">
+      <option value=""{% if not selected_type %} selected{% endif %}>All</option>
+      <option value="single"{% if selected_type == 'single' %} selected{% endif %}>Single</option>
+      <option value="composite"{% if selected_type == 'composite' %} selected{% endif %}>Composite</option>
+    </select>
+  </div>
+
+  <div class="sb-select-pill">
+    <label for="sb-stock" class="sb-select-pill__label">Stock Level:</label>
+    <select id="sb-stock" name="stock" onchange="this.form.submit()">
+      <option value=""{% if not selected_stock %} selected{% endif %}>All</option>
+      <option value="in_stock"{% if selected_stock == 'in_stock' %} selected{% endif %}>In Stock</option>
+      <option value="low_stock"{% if selected_stock == 'low_stock' %} selected{% endif %}>Low Stock</option>
+      <option value="out_of_stock"{% if selected_stock == 'out_of_stock' %} selected{% endif %}>Out of Stock</option>
+    </select>
+  </div>
+
+  <div class="sb-select-pill">
+    <label for="sb-batch-status" class="sb-select-pill__label">Batch Status:</label>
+    <select id="sb-batch-status" name="batch_status" onchange="this.form.submit()">
+      <option value=""{% if not selected_batch_status %} selected{% endif %}>All</option>
+      <option value="active"{% if selected_batch_status == 'active' %} selected{% endif %}>Active</option>
+      <option value="short"{% if selected_batch_status == 'short' %} selected{% endif %}>Short Expiry</option>
+      <option value="critical"{% if selected_batch_status == 'critical' %} selected{% endif %}>Critical</option>
+      <option value="expired"{% if selected_batch_status == 'expired' %} selected{% endif %}>Expired</option>
+      <option value="quarantined"{% if selected_batch_status == 'quarantined' %} selected{% endif %}>Quarantined</option>
+    </select>
+  </div>
+
+  <button type="submit" class="btn btn-outline btn-sm" style="height:38px">Apply</button>
+  {% if has_filters %}
+  <a href="{% url 'inventory_list' %}" class="btn btn-ghost btn-sm" style="height:38px">Clear</a>
+  {% endif %}
+</form>
+
+<!-- KPI cards (click any card to filter in place) -->
+<div class="sb-kpi-grid">
+  <a href="{% url 'inventory_list' %}" class="sb-kpi-card{% if not has_filters %} sb-kpi-card--active{% endif %}"{% if not has_filters %} aria-current="true"{% endif %}>
+    <div class="sb-kpi-icon sb-kpi-icon--blue" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v4c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/><path d="M5 10v4c0 1.66 3.13 3 7 3s7-1.34 7-3v-4"/><path d="M5 14v4c0 1.66 3.13 3 7 3s7-1.34 7-3v-4"/></svg>
     </div>
-    <button type="submit" class="btn btn-outline btn-sm">Search</button>
-    {% if request.GET.q %}<a href="{% url 'inventory_list' %}" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
-  </form>
+    <div class="sb-kpi-body">
+      <div class="sb-kpi-label">Total Stock Value</div>
+      <div class="sb-kpi-value">{{ total_stock_value_display }}</div>
+      <div class="sb-kpi-sub">across all inventory</div>
+    </div>
+  </a>
+
+  <a href="{% url 'inventory_list' %}?stock=low_stock" class="sb-kpi-card{% if selected_stock == 'low_stock' %} sb-kpi-card--active-rose{% endif %}"{% if selected_stock == 'low_stock' %} aria-current="true"{% endif %}>
+    <div class="sb-kpi-icon sb-kpi-icon--rose" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+    </div>
+    <div class="sb-kpi-body">
+      <div class="sb-kpi-label">Low Stock Items</div>
+      <div class="sb-kpi-value">{{ expiry_summary.low_stock }}</div>
+      <div class="sb-kpi-sub">Reorder Alerts</div>
+    </div>
+  </a>
+
+  <a href="{% url 'inventory_list' %}?batch_status=critical" class="sb-kpi-card{% if selected_batch_status == 'critical' %} sb-kpi-card--active-amber{% endif %}"{% if selected_batch_status == 'critical' %} aria-current="true"{% endif %}>
+    <div class="sb-kpi-icon sb-kpi-icon--amber" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </div>
+    <div class="sb-kpi-body">
+      <div class="sb-kpi-label">Critical Batches</div>
+      <div class="sb-kpi-value">{{ expiry_summary.critical }}</div>
+      <div class="sb-kpi-sub">Expiry &le; {{ current_tenant.critical_expiry_days }} days</div>
+    </div>
+  </a>
+
+  <a href="{% url 'inventory_list' %}?batch_status=expired" class="sb-kpi-card{% if selected_batch_status == 'expired' %} sb-kpi-card--active-red{% endif %}"{% if selected_batch_status == 'expired' %} aria-current="true"{% endif %}>
+    <div class="sb-kpi-icon sb-kpi-icon--red" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="10" y1="14" x2="14" y2="18"/><line x1="14" y1="14" x2="10" y2="18"/></svg>
+    </div>
+    <div class="sb-kpi-body">
+      <div class="sb-kpi-label">Expired Batches</div>
+      <div class="sb-kpi-value">{{ expiry_summary.expired }} <span class="sb-kpi-value__unit">Batch{{ expiry_summary.expired|pluralize:"es" }}</span></div>
+      <div class="sb-kpi-sub">past expiration date</div>
+    </div>
+  </a>
 </div>
-<div class="card">
+
+<!-- Main Inventory Stock List table -->
+<section class="sb-table-card" aria-labelledby="sb-table-heading">
+  <div class="sb-table-card__head">
+    <div>
+      <h2 class="sb-table-card__title" id="sb-table-heading">Inventory Stock List</h2>
+      <div class="sb-table-card__meta">Totals include expired and quarantined batches; returned stock held in quarantine is tracked separately.</div>
+    </div>
+    <span class="badge badge-gray">{{ stock_rows|length }} item{{ stock_rows|length|pluralize }}</span>
+  </div>
+
   <div class="table-wrap">
-    <table>
-      <thead><tr><th>Product</th><th>Manufacturer</th><th class="col-num">Batches with stock</th><th class="col-num">Total stock</th><th></th></tr></thead>
-      <tbody>
-        {% for product in products %}
+    <table class="sb-table">
+      <thead>
         <tr>
-          <td><a href="{% url 'inventory_product' product.pk %}">{{ product.name }}</a>{% if not product.is_active %} <span class="badge badge-gray">Inactive</span>{% endif %}</td>
-          <td>{{ product.manufacturer.name }}</td>
-          <td class="td-num">{{ product.batch_count }}</td>
-          <td class="td-num">{{ product.total_qty }} <span class="text-muted">{{ product.display_unit }}</span></td>
-          <td><a href="{% url 'inventory_product' product.pk %}" class="btn btn-ghost btn-xs">View Batches</a></td>
+          <th>Item / SKU</th>
+          <th>Type</th>
+          <th>Batch ID</th>
+          <th>Unit Ratio</th>
+          <th>Available Stock</th>
+          <th class="col-num">Total Stock</th>
+          <th>Status</th>
+          <th>Actions</th>
         </tr>
+      </thead>
+      <tbody>
+        {% for row in stock_rows %}
+        {% with p=row.product %}
+        <tr class="sb-row{% if row.is_composite %} sb-row--has-sub{% endif %}{% if row.is_tree_child %} sb-row--tree-child{% endif %}">
+          <td>
+            <div class="sb-item-cell">
+              <div class="sb-item-thumb {% if row.is_composite %}sb-item-thumb--composite{% else %}sb-item-thumb--base{% endif %}" aria-hidden="true">
+                {% if row.is_composite %}
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                {% else %}
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="9" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="15" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="15" r="1.4" fill="currentColor" stroke="none"/></svg>
+                {% endif %}
+              </div>
+              <div>
+                <div class="sb-item-name">
+                  {% if not row.is_composite %}
+                  <a href="{% url 'inventory_product' p.pk %}">{{ p.name }}</a>
+                  {% elif row.is_single_component %}
+                  <a href="{% url 'inventory_product' row.single_component.component.pk %}">{{ p.name }}</a>
+                  {% else %}
+                  {{ p.name }}
+                  {% endif %}
+                  {% if not p.is_active %}<span class="badge badge-gray" style="margin-left:.3rem">Inactive</span>{% endif %}
+                </div>
+                <div class="sb-item-sku">
+                  {% if p.short_code %}SKU: {{ p.short_code }}{% else %}MFR: {{ p.manufacturer.short_code }}{% endif %}
+                </div>
+                <div class="sb-item-sub">
+                  {% if row.is_composite %}Composite Item: {{ row.formula_sub }}{% else %}Single Item &middot; {{ p.manufacturer.name }}{% endif %}
+                </div>
+              </div>
+            </div>
+          </td>
+
+          <td>
+            {% if row.is_composite %}
+            <span class="sb-type-pill sb-type-pill--composite">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+              Composite ({{ row.unit }})
+            </span>
+            {% else %}
+            <span class="sb-type-pill sb-type-pill--base">Base ({{ row.unit }})</span>
+            {% endif %}
+          </td>
+
+          <td>
+            {% if row.primary_batch %}
+            <div class="sb-primary-text td-mono">
+              {{ row.primary_batch.batch_number }}{% if row.extra_batch_count %} <span class="badge badge-gray" style="margin-left:.2rem">+{{ row.extra_batch_count }}</span>{% endif %}
+            </div>
+            <div class="sb-secondary-text">(Exp: {{ row.primary_batch.expiry_date|date:"d M Y" }})</div>
+            {% elif row.is_composite and not row.is_single_component %}
+            <div class="sb-primary-text">FEFO Kit</div>
+            <div class="sb-secondary-text">{{ row.component_rows|length }} component{{ row.component_rows|length|pluralize }}</div>
+            {% else %}
+            <span class="text-muted text-xs">&mdash;</span>
+            {% endif %}
+          </td>
+
+          <td>
+            <span class="text-sm" style="color:#334155;white-space:nowrap">{{ row.unit_ratio }}</span>
+          </td>
+
+          <td>
+            <div class="sb-primary-text">{{ row.available_display }}</div>
+            <div class="sb-secondary-text">{{ row.stock_sub }}</div>
+          </td>
+
+          <td class="col-num">
+            <span class="sb-total-val">{{ row.total_display }}</span>
+          </td>
+
+          <td>
+            <span class="badge {{ row.status_class }}">{{ row.status_label }}</span>
+          </td>
+
+          <td>
+            <div class="sb-actions">
+              {% if user.is_admin %}
+              <a href="{% url 'product_update' p.pk %}" class="sb-action-link">Edit</a>
+              <span class="sb-action-dot" aria-hidden="true">&middot;</span>
+              {% endif %}
+              {% if not row.is_composite %}
+                {% if user.is_admin %}
+                <a href="{% url 'opening_stock' %}?product={{ p.pk }}" class="sb-action-link">Adjust</a>
+                <span class="sb-action-dot" aria-hidden="true">&middot;</span>
+                {% endif %}
+                <a href="{% url 'inventory_product' p.pk %}" class="sb-action-link">View Batches</a>
+              {% else %}
+                <button type="button" class="sb-action-link" data-toggle-comp="comp-{{ p.pk }}" aria-expanded="false">Components</button>
+                {% if row.is_single_component %}
+                <span class="sb-action-dot" aria-hidden="true">&middot;</span>
+                <a href="{% url 'inventory_product' row.single_component.component.pk %}" class="sb-action-link">View Batches</a>
+                {% endif %}
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+
+        {% if row.is_composite %}
+        <tr class="sb-composite-row">
+          <td colspan="8">
+            <div class="sb-tree-wrap">
+              <div class="sb-tree-connector" aria-hidden="true"></div>
+              <div class="sb-composite-box" id="comp-{{ p.pk }}" data-open="false">
+                <button type="button" class="sb-composite-toggle" data-toggle-comp="comp-{{ p.pk }}" aria-expanded="false" aria-controls="panel-{{ p.pk }}">
+                  <span class="sb-composite-toggle__left">
+                    <span class="sb-composite-toggle__icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                    </span>
+                    <span>{{ row.summary_label }}</span>
+                  </span>
+                  <svg class="sb-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="sb-composite-panel" id="panel-{{ p.pk }}">
+                  {% if row.component_rows %}
+                  <table class="sb-comp-grid">
+                    <thead>
+                      <tr>
+                        <th>Component Item</th>
+                        <th>Qty / {{ row.unit }}</th>
+                        <th>Component Sellable</th>
+                        <th>Earliest Batch</th>
+                        <th>Packs Available</th>
+                        <th style="text-align:right">Batches</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for cr in row.component_rows %}
+                      <tr>
+                        <td>
+                          <strong>{{ cr.component.name }}</strong>
+                          {% if cr.component.short_code %}<span class="code-pill" style="margin-left:.35rem">{{ cr.component.short_code }}</span>{% endif %}
+                        </td>
+                        <td class="td-mono">{{ cr.quantity }} {{ cr.component.display_unit }}</td>
+                        <td>{{ cr.sellable_qty|floatformat:0 }} {{ cr.component.display_unit }} <span class="text-muted text-xs">({{ cr.total_qty }} total)</span></td>
+                        <td>
+                          {% if cr.primary_batch %}
+                          <span class="td-mono">{{ cr.primary_batch.batch_number }}</span>
+                          <span class="text-muted text-xs">(Exp: {{ cr.primary_batch.expiry_date|date:"d M Y" }})</span>
+                          {% else %}
+                          <span class="text-muted text-xs">No active batch</span>
+                          {% endif %}
+                        </td>
+                        <td><strong>{{ cr.packs_possible }}</strong> {{ row.unit }}</td>
+                        <td style="text-align:right">
+                          <a href="{% url 'inventory_product' cr.component.pk %}" class="sb-action-link">View Batches &rarr;</a>
+                        </td>
+                      </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                  {% else %}
+                  <div class="text-sm text-muted">No components are configured for this composite item yet.</div>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% endif %}
+        {% endwith %}
         {% empty %}
-        <tr><td colspan="5" style="text-align:center;color:var(--text-s);padding:2.5rem">No matching products.</td></tr>
+        <tr>
+          <td colspan="8" style="text-align:center;color:var(--text-s);padding:2.75rem">No matching products.</td>
+        </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-</div>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+  document.querySelectorAll('[data-toggle-comp]').forEach(function (trigger) {
+    trigger.addEventListener('click', function () {
+      var id = trigger.getAttribute('data-toggle-comp');
+      var box = document.getElementById(id);
+      if (!box) return;
+      var nextOpen = box.getAttribute('data-open') !== 'true';
+      box.setAttribute('data-open', nextOpen ? 'true' : 'false');
+      document.querySelectorAll('[data-toggle-comp="' + id + '"]').forEach(function (el) {
+        el.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      });
+    });
+  });
+})();
+</script>
 {% endblock %}

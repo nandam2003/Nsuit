@@ -322,3 +322,73 @@ class ReportTests(TestCase):
         other = get_user_model().objects.create_user(username="another-accountant", role="ACCOUNTANT", tenant=self.tenant)
         self.client.force_login(other)
         self.assertEqual(self.client.get(reverse("pnl_report")).context["period"], "12m")
+
+    @patch("django.utils.timezone.localdate", return_value=date(2026, 11, 30))
+    def test_dashboard_insights_expenses_and_sidebar(self, localdate):
+        from nmed.ledger.models import PaymentVoucher
+        from nmed.purchasing.models import PurchaseInvoice
+        from nmed.reports.pnl_service import expenses_for_range
+
+        set_current_tenant(str(self.tenant.pk))
+        purchase = PurchaseInvoice.objects.get()
+        PaymentVoucher.objects.create(
+            tenant=self.tenant,
+            voucher_type=PaymentVoucher.VoucherType.PAYMENT,
+            party=purchase.supplier,
+            voucher_number="PAY-1",
+            voucher_date=date(2026, 11, 29),
+            amount=Decimal("25.00"),
+        )
+        PaymentVoucher.objects.create(
+            tenant=self.tenant,
+            voucher_type=PaymentVoucher.VoucherType.REFUND,
+            party=self.invoice.customer,
+            voucher_number="REF-1",
+            voucher_date=date(2026, 11, 29),
+            amount=Decimal("5.00"),
+        )
+        exp = expenses_for_range(self.tenant.pk, date(2026, 11, 1), date(2026, 11, 30))
+        clear_tenant_context()
+
+        self.assertEqual(exp.net_purchases_taxable, purchase.taxable_amount)
+        self.assertEqual(exp.total_expenses, purchase.net_amount)
+        self.assertEqual(exp.supplier_payments, Decimal("25.00"))
+        self.assertEqual(exp.customer_refunds, Decimal("5.00"))
+        self.assertEqual(exp.cash_outflow, Decimal("30.00"))
+        self.assertEqual(exp.purchase_bill_count, 1)
+
+        # Readonly user sees reorganized sidebar but no financial insight widgets
+        self.client.force_login(self.reader)
+        reader_dash = self.client.get(reverse("dashboard"))
+        self.assertEqual(reader_dash.status_code, 200)
+        self.assertNotContains(reader_dash, 'class="hero-card')
+        self.assertNotContains(reader_dash, "Financial overview")
+        self.assertNotContains(reader_dash, "dash-expenses-card")
+        self.assertNotContains(reader_dash, "dash-pnl-chart")
+
+        # Accountant sees both insight widgets, no hero cards, and organized sidebar
+        self.client.force_login(self.accountant)
+        dash = self.client.get(reverse("dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertNotContains(dash, 'class="hero-card')
+        self.assertContains(dash, "dash-pnl-chart")
+        self.assertContains(dash, "dash-expenses-card")
+        self.assertContains(dash, "Total Expenses")
+
+        html = dash.content.decode("utf-8")
+        # Verify sidebar section ordering and grouping
+        sales_pos = html.index(">Sales<")
+        purchases_pos = html.index(">Purchases<")
+        inventory_pos = html.index(">Inventory<")
+        reports_pos = html.index(">Reports<")
+        self.assertTrue(sales_pos < purchases_pos < inventory_pos < reports_pos)
+        self.assertTrue(sales_pos < html.index("Customers") < purchases_pos)
+        self.assertTrue(purchases_pos < html.index("Suppliers") < inventory_pos)
+        self.assertTrue(purchases_pos < html.index("Manufacturers") < inventory_pos)
+
+        # Verify pnl_json exposes expenses matching the database
+        payload = self.client.get(reverse("pnl_json"), {"period": "q3"}).json()
+        self.assertEqual(payload["expenses"]["total_expenses"], float(purchase.net_amount))
+        self.assertEqual(payload["expenses"]["cash_outflow"], 30.0)
+        self.assertEqual(payload["expenses"]["purchase_bill_count"], 1)
+        self.assertIsNotNone(payload["summary"]["difference_pct"])

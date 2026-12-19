@@ -21,6 +21,7 @@ from django.utils import timezone
 from nsuite_core.utils.money import round2
 
 from nmed.billing.models import SalesInvoice, SalesReturn, SalesReturnItem
+from nmed.ledger.models import PaymentVoucher
 from nmed.purchasing.models import PurchaseInvoice, PurchaseReturn, PurchaseReturnItem
 
 
@@ -130,3 +131,108 @@ def monthly_pnl(tenant_id, months: int = 12) -> list[PnLMonth]:
     month_index = today.year * 12 + today.month - 1 - (months - 1)
     start = date(month_index // 12, month_index % 12 + 1, 1)
     return pnl_by_month(tenant_id, start, today)
+
+
+@dataclass
+class ExpenseSummary:
+    """Working purchase spend and cash outflow summary for a date range.
+
+    Operating expenses (rent, salaries, utilities, etc.) are not yet modeled
+    separately in NMed. `total_expenses` reflects finalised purchase bills less
+    finalised purchase debit notes (inclusive of GST, freight and adjustments).
+    `cash_outflow` is shown separately so payments are never double-counted
+    against billed purchases.
+    """
+
+    net_purchases_taxable: Decimal
+    net_input_gst: Decimal
+    freight_and_adjustments: Decimal
+    total_expenses: Decimal
+    supplier_payments: Decimal
+    customer_refunds: Decimal
+    cash_outflow: Decimal
+    purchase_bill_count: int = 0
+    return_note_count: int = 0
+
+
+def expenses_for_range(tenant_id, start: date, end: date) -> ExpenseSummary:
+    """Return purchase-based expense and cash-outflow totals for [start, end]."""
+    purchase_agg = PurchaseInvoice.objects.filter(
+        tenant_id=tenant_id,
+        status=PurchaseInvoice.Status.FINAL,
+        bill_date__range=(start, end),
+    ).aggregate(
+        taxable=Sum("taxable_amount"),
+        cgst=Sum("cgst_amount"),
+        sgst=Sum("sgst_amount"),
+        igst=Sum("igst_amount"),
+        freight=Sum("freight_amount"),
+        adjustment=Sum("adjustment_amount"),
+        net=Sum("net_amount"),
+    )
+    purchase_bill_count = PurchaseInvoice.objects.filter(
+        tenant_id=tenant_id,
+        status=PurchaseInvoice.Status.FINAL,
+        bill_date__range=(start, end),
+    ).count()
+
+    purchase_taxable = purchase_agg["taxable"] or _zero()
+    purchase_gst = (
+        (purchase_agg["cgst"] or _zero())
+        + (purchase_agg["sgst"] or _zero())
+        + (purchase_agg["igst"] or _zero())
+    )
+    freight_and_adj = round2(
+        (purchase_agg["freight"] or _zero()) + (purchase_agg["adjustment"] or _zero())
+    )
+    purchase_net = purchase_agg["net"] or _zero()
+
+    ret_qs = PurchaseReturn.objects.filter(
+        tenant_id=tenant_id,
+        status=PurchaseReturn.Status.FINAL,
+        debit_note_date__range=(start, end),
+    )
+    return_note_count = ret_qs.count()
+    ret_net = ret_qs.aggregate(net=Sum("net_amount"))["net"] or _zero()
+
+    ret_item_agg = PurchaseReturnItem.objects.filter(
+        tenant_id=tenant_id,
+        return_invoice__tenant_id=tenant_id,
+        return_invoice__status=PurchaseReturn.Status.FINAL,
+        return_invoice__debit_note_date__range=(start, end),
+    ).aggregate(
+        taxable=Sum("taxable_value"),
+        cgst=Sum("cgst_amount"),
+        sgst=Sum("sgst_amount"),
+        igst=Sum("igst_amount"),
+    )
+    ret_taxable = ret_item_agg["taxable"] or _zero()
+    ret_gst = (
+        (ret_item_agg["cgst"] or _zero())
+        + (ret_item_agg["sgst"] or _zero())
+        + (ret_item_agg["igst"] or _zero())
+    )
+
+    supplier_payments = PaymentVoucher.objects.filter(
+        tenant_id=tenant_id,
+        voucher_type=PaymentVoucher.VoucherType.PAYMENT,
+        voucher_date__range=(start, end),
+    ).aggregate(total=Sum("amount"))["total"] or _zero()
+
+    customer_refunds = PaymentVoucher.objects.filter(
+        tenant_id=tenant_id,
+        voucher_type=PaymentVoucher.VoucherType.REFUND,
+        voucher_date__range=(start, end),
+    ).aggregate(total=Sum("amount"))["total"] or _zero()
+
+    return ExpenseSummary(
+        net_purchases_taxable=round2(purchase_taxable - ret_taxable),
+        net_input_gst=round2(purchase_gst - ret_gst),
+        freight_and_adjustments=freight_and_adj,
+        total_expenses=round2(purchase_net - ret_net),
+        supplier_payments=round2(supplier_payments),
+        customer_refunds=round2(customer_refunds),
+        cash_outflow=round2(supplier_payments + customer_refunds),
+        purchase_bill_count=purchase_bill_count,
+        return_note_count=return_note_count,
+    )

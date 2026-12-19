@@ -340,7 +340,12 @@ class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
     def get(self, request):
         from django.http import JsonResponse
 
-        from nmed.reports.pnl_service import monthly_pnl, pnl_by_month, pnl_for_range
+        from nmed.reports.pnl_service import (
+            expenses_for_range,
+            monthly_pnl,
+            pnl_by_month,
+            pnl_for_range,
+        )
 
         if "period" in request.GET:
             period, start, end = _pnl_range(request.GET)
@@ -357,6 +362,7 @@ class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
             start = date(rows[0].year, rows[0].month, 1)
             end = timezone.localdate()
         summary = pnl_for_range(request.user.tenant_id, start, end)
+        expenses = expenses_for_range(request.user.tenant_id, start, end)
         return JsonResponse({
             "start": start.isoformat(),
             "end": end.isoformat(),
@@ -364,6 +370,18 @@ class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
                 "revenue": float(summary.revenue),
                 "purchases": float(summary.cogs),
                 "difference": float(summary.gross_profit),
+                "difference_pct": float(summary.profit_pct) if summary.profit_pct is not None else None,
+            },
+            "expenses": {
+                "net_purchases_taxable": float(expenses.net_purchases_taxable),
+                "net_input_gst": float(expenses.net_input_gst),
+                "freight_and_adjustments": float(expenses.freight_and_adjustments),
+                "total_expenses": float(expenses.total_expenses),
+                "supplier_payments": float(expenses.supplier_payments),
+                "customer_refunds": float(expenses.customer_refunds),
+                "cash_outflow": float(expenses.cash_outflow),
+                "purchase_bill_count": expenses.purchase_bill_count,
+                "return_note_count": expenses.return_note_count,
             },
             "data": [
                 {
