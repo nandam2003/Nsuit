@@ -19,8 +19,8 @@ class Tenant(models.Model):
 
     # Legal identity
     name = models.CharField(max_length=200, help_text="Legal business name")
-    address = models.TextField(help_text="Full registered address")
-    phone = models.CharField(max_length=30)
+    address = models.TextField(blank=True, default="", help_text="Full registered address")
+    phone = models.CharField(max_length=30, blank=True, default="")
     email = models.EmailField(blank=True)
     website = models.URLField(blank=True)
 

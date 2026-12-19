@@ -1,0 +1,59 @@
+{% extends "core/auth_base.html" %}
+{% block title %}Create account | NMed{% endblock %}
+{% block auth_max_width %}460px{% endblock %}
+{% block auth_body %}
+  <div class="auth-title">Create your account</div>
+  <div class="auth-sub">Set up your account and medical distribution agency in under a minute.</div>
+
+  {% if form.non_field_errors %}
+  <div class="alert alert-danger" role="alert">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+    <span>{% for error in form.non_field_errors %}{{ error }} {% endfor %}</span>
+  </div>
+  {% endif %}
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <div class="form-group">
+      <label for="{{ form.full_name.id_for_label }}">{{ form.full_name.label }}</label>
+      {{ form.full_name }}
+      {% for error in form.full_name.errors %}<div class="auth-error">{{ error }}</div>{% endfor %}
+    </div>
+
+    <div class="form-group" style="margin-top:.85rem">
+      <label for="{{ form.organization_name.id_for_label }}">{{ form.organization_name.label }}</label>
+      {{ form.organization_name }}
+      {% for error in form.organization_name.errors %}<div class="auth-error">{{ error }}</div>{% endfor %}
+    </div>
+
+    <div class="form-group" style="margin-top:.85rem">
+      <label for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
+      {{ form.email }}
+      {% for error in form.email.errors %}<div class="auth-error">{{ error }}</div>{% endfor %}
+    </div>
+
+    <div class="form-group" style="margin-top:.85rem">
+      <label for="{{ form.password1.id_for_label }}">{{ form.password1.label }}</label>
+      {{ form.password1 }}
+      {% if form.password1.errors %}
+        {% for error in form.password1.errors %}<div class="auth-error">{{ error }}</div>{% endfor %}
+      {% else %}
+        <div class="auth-help">Use at least 8 characters and avoid common words or numbers only.</div>
+      {% endif %}
+    </div>
+
+    <div class="form-group" style="margin-top:.85rem">
+      <label for="{{ form.password2.id_for_label }}">{{ form.password2.label }}</label>
+      {{ form.password2 }}
+      {% for error in form.password2.errors %}<div class="auth-error">{{ error }}</div>{% endfor %}
+    </div>
+
+    <button type="submit" class="btn btn-primary w-full" style="margin-top:1.25rem;justify-content:center;padding:.7rem">
+      Create account &amp; agency
+    </button>
+  </form>
+
+  <div class="auth-footer">
+    Already have an account? <a href="{% url 'login' %}">Sign in</a>
+  </div>
+{% endblock %}

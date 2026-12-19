@@ -28,9 +28,13 @@ class TenantContextMiddleware:
 
         try:
             response = self.get_response(request)
-            if (
-                hasattr(request, "user") and request.user.is_authenticated
-            ) or request.path in ("/api/token/", "/api/token/refresh/"):
+            is_auth_route = request.path in (
+                "/login/",
+                "/signup/",
+                "/api/token/",
+                "/api/token/refresh/",
+            ) or request.path.startswith("/password-reset/")
+            if (hasattr(request, "user") and request.user.is_authenticated) or is_auth_route:
                 patch_cache_control(response, private=True, no_store=True)
             return response
         finally:
