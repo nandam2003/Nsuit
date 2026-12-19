@@ -491,3 +491,86 @@ class OpeningStockConcurrencyTests(TransactionTestCase):
                 future.result(timeout=30)
         self.assertEqual(Batch.unscoped_objects.get().current_qty, 20)
         self.assertEqual(StockMovement.unscoped_objects.count(), 2)
+
+
+class InventorySuggestTests(TestCase):
+    def setUp(self):
+        self.tenant = Tenant.objects.create(name="One", address="Address", phone="1")
+        self.other = Tenant.objects.create(name="Two", address="Address", phone="2")
+        self.mfr = Manufacturer.unscoped_objects.create(
+            tenant=self.tenant, name="Cipla", short_code="CIP"
+        )
+        self.other_mfr = Manufacturer.unscoped_objects.create(
+            tenant=self.other, name="OtherCo", short_code="OTH"
+        )
+        self.para = Product.unscoped_objects.create(
+            tenant=self.tenant, manufacturer=self.mfr, name="Paracetamol 500mg",
+            short_code="PARA", gst_rate="12",
+        )
+        self.amox = Product.unscoped_objects.create(
+            tenant=self.tenant, manufacturer=self.mfr, name="Amoxicillin 250mg",
+            short_code="AMOX", gst_rate="12",
+        )
+        self.kit = Product.unscoped_objects.create(
+            tenant=self.tenant, manufacturer=self.mfr, name="Paracetamol Cold Kit",
+            short_code="PKIT", gst_rate="12", is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=self.kit, component=self.para, quantity=2
+        )
+        self.other_prod = Product.unscoped_objects.create(
+            tenant=self.other, manufacturer=self.other_mfr, name="Paracetamol Secret",
+            short_code="PARA", gst_rate="12",
+        )
+        Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.amox, batch_number="LOT-7788",
+            expiry_date=timezone.localdate() + timedelta(days=90),
+            mrp=Decimal("10"), purchase_rate=Decimal("5"), sale_rate=Decimal("8"),
+            current_qty=25,
+        )
+        self.user = get_user_model().objects.create_user(
+            username="suggest-user", role="READONLY", tenant=self.tenant
+        )
+
+    def tearDown(self):
+        clear_tenant_context()
+
+    def test_suggest_requires_login(self):
+        resp = self.client.get(reverse("inventory_suggest"), {"q": "para"})
+        self.assertEqual(resp.status_code, 302)
+
+    def test_suggest_empty_query_returns_empty_list(self):
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse("inventory_suggest"), {"q": "   "})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"results": []})
+
+    def test_suggest_ranks_exact_code_isolates_tenant_and_respects_type(self):
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse("inventory_suggest"), {"q": "para"})
+        self.assertEqual(resp.status_code, 200)
+        results = resp.json()["results"]
+        self.assertEqual([r["name"] for r in results], ["Paracetamol 500mg", "Paracetamol Cold Kit"])
+
+        resp_single = self.client.get(reverse("inventory_suggest"), {"q": "para", "type": "single"})
+        self.assertEqual([r["name"] for r in resp_single.json()["results"]], ["Paracetamol 500mg"])
+
+        resp_comp = self.client.get(reverse("inventory_suggest"), {"q": "para", "type": "composite"})
+        self.assertEqual([r["name"] for r in resp_comp.json()["results"]], ["Paracetamol Cold Kit"])
+
+    def test_suggest_matches_batch_number_and_includes_qty(self):
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse("inventory_suggest"), {"q": "7788"})
+        self.assertEqual(resp.status_code, 200)
+        results = resp.json()["results"]
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["name"], "Amoxicillin 250mg")
+        self.assertEqual(results[0]["matched_batch"], "LOT-7788")
+        self.assertEqual(results[0]["total_qty"], 25)
+
+    def test_product_list_renders_suggest_endpoint_and_combobox(self):
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse("inventory_list"))
+        self.assertContains(resp, reverse("inventory_suggest"))
+        self.assertContains(resp, 'id="sb-search-menu"')
+        self.assertContains(resp, 'role="combobox"')

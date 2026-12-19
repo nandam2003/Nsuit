@@ -2,109 +2,164 @@
 
 A module-by-module tour of the screens and workflows implemented today.
 For a status summary (what's solid vs. what's missing) see
-[../memory.md](../memory.md); this document focuses on **how to use** what
-exists, not on its completeness.
+[../memory.md](../memory.md); for the SaaS rollout plan see
+[saas_roadmap.md](saas_roadmap.md). This document focuses on **how to use**
+what exists, not on its completeness.
 
 ## Authentication & dashboard
 
-- Sign in at `/login/` with a Django user account. Only users with a role
-  can act on tenant-scoped screens — a new user has no agency until a
-  superuser assigns one via `/admin/`.
-- The dashboard (`/`) shows quick actions (new sales bill, new purchase
-  entry), expiry/low-stock alert cards, a navigation hub to every module
-  grouped by Setup / Stock / Transactions / Finance, and a 6-month
-  profit & loss summary.
+- **Self-service sign-up (`/signup/`)** — Public form that atomically creates
+  a minimal organization (`Tenant`) and an `ADMIN` user (`is_staff=False`) and
+  signs you right in, with no `/admin/` setup required.
+- **Sign in (`/login/`)** — Accepts either email (case-insensitive) or legacy
+  username via `EmailOrUsernameBackend`.
+- **Password reset (`/password-reset/`)** — Complete reset flow with
+  non-enumerating requests and single-use tokens. Emails print to the console
+  locally when `EMAIL_HOST` is blank and switch to SMTP via environment
+  variables.
+- **Dashboard (`/`)** —
+  - Domain-grouped, collapsible left-hand sidebar (`Overview`, `Inventory`,
+    `Sales`, `Purchases`, `Reports`, `Settings`) persisted in `localStorage`
+    and collapsing to icon-only mode to give wide tables full screen width.
+  - Top bar with live product search (`/inventory/products/?q=...`), user
+    initials avatar, and admin settings shortcut.
+  - Financial insights row (visible to `can_manage_payments` / superusers)
+    with a shared period selector and synced CSV export:
+    - **Sales vs Purchases** card: tax-exclusive Net Sales, Net Purchases,
+      their difference (`% of net sales`), and a Chart.js bar chart.
+    - **Total Expenses** card: billed purchases less debit notes broken down
+      by goods, net input GST, and freight/adjustments, plus a separate
+      **Cash disbursed** box (supplier payments + customer refunds).
+  - Live stock-health KPI cards (Expired, Critical Expiry, Short Expiry, Low
+    Stock) and an expiring-batches table below.
 
-![Dashboard](screenshots/dashboard.png)
+| Sign in | Sign up | Dashboard |
+| --- | --- | --- |
+| ![Sign in](screenshots/login.png) | ![Sign up](screenshots/signup.png) | ![Dashboard](screenshots/dashboard.png) |
 
 ## Setup (masters)
 
 | Screen | URL | Notes |
 | --- | --- | --- |
 | Manufacturers | `/catalog/manufacturers/` | Short code printed on bills (e.g. `CIPLA`); admin-only create/edit |
-| Medicines & Products | `/catalog/products/` | 3-level packaging hierarchy (Box → Strip → Tablet/ml), GST rate overrides HSN, min stock threshold for low-stock alerts |
+| Medicines & Products | `/inventory/products/` (list), `/catalog/products/new/`, `/catalog/products/<id>/edit/` | Unified catalog + stock view with optional `short_code` (uppercased, unique per tenant when non-empty), flat **Standard** items (`unit_label`, `pack_display`), **Composite** items (`ProductComponent` recipes), GST rate override, and `min_stock_level` |
 | Tax Codes (HSN) | `/catalog/hsn/` | HSN code + default GST rate |
-| Customers & Suppliers | `/parties/?type=customer`, `/parties/?type=supplier` | Separate filtered lists backed by a single `Party` master with GSTIN/DL/PAN/Aadhaar fields, credit limit & period. Both-type parties appear in both lists; `/parties/` defaults to customers. |
-| Organization Profile | `/agency/` | Tenant (agency) legal identity, GSTIN, invoice numbering prefixes, bank details, invoice footer, logo |
+| Customers | `/parties/?type=customer` | Filtered list with pending bill counts, overdue alerts, and links to **Customer Overview** (`/parties/<id>/`) |
+| Suppliers | `/parties/?type=supplier` | Filtered supplier list backed by the unified `Party` master (dual-role parties appear in both lists) |
+| Organization Profile | `/agency/` | Tenant (agency) legal identity, GSTIN, DL numbers, invoice numbering prefixes, expiry thresholds, bank details, footer, logo |
 
 All master lists are tenant-scoped and searchable; writes are admin-only.
 
-![Products](screenshots/products.png)
-![Customers & suppliers](screenshots/parties.png)
+![Stock and products](screenshots/products.png)
+![Customers](screenshots/parties.png)
+
+## Customer overview
+
+- **Customer Overview (`/parties/<id>/`)** — Per-customer hub displaying:
+  - Total billed, collected, pending, overdue amount/count, and live ledger
+    balance (`% of credit limit`).
+  - **Pending Payments** table (unpaid and partially paid credit bills, oldest
+    first) with overdue badges and direct **Record Payment** buttons.
+  - **All Invoices** history filterable by `All`, `Due`, `Partially Paid`,
+    `Paid`, and `Returned` with quick `Pay` / `View` / `Print` actions.
+
+![Customer overview](screenshots/customer_overview.png)
 
 ## Stock
 
-- **Stock & Batches** (`/inventory/`) — searchable list of all batches,
-  filterable by All / Expired / Critical / Short expiry, showing product,
-  batch, expiry, MRP, remaining stock, and status.
-  Billing users can correct a batch's tax-exclusive sale rate per selected
-  unit; future sales use the updated rate.
-- **Opening Stock** (`/inventory/opening/`) — audited entry for starting
-  balances. Search or browse products, then select a full expiry date using
-  the calendar.
-  Submissions use immutable movement references as idempotency
-  keys so replaying the form cannot double the quantity. Existing batches
-  with conflicting expiry/rate are rejected rather than silently
-  overwritten.
+- **Stock & Batches (`/inventory/products/`)** — Unified inventory and product
+  overview searchable by name, SKU/short code, or batch number, with item-type,
+  stock-level, and batch-status filters. Displays `Total Stock Value`,
+  low-stock/critical/expired summary cards, `Base` / `Composite` badges,
+  expandable component breakdowns, unit ratios, and direct actions (`Edit`,
+  `Adjust`, `Batches`, `Components`).
+- **Product Batch Details (`/inventory/products/<id>/`)** — FEFO-ordered list
+  of batches for a standard item, filterable by `All` / `Expired` / `Critical`
+  / `Short expiry`, showing MRP, purchase rate, sale rate, stock, status,
+  sale-rate edits, and expiry-return links.
+- **Opening Stock (`/inventory/opening/`)** — Audited entry for starting
+  balances on standard items (composite items are rejected). Quantities and
+  rates are entered directly in the product's stocked unit. Submissions use
+  immutable movement references as idempotency keys so replaying the form
+  cannot double the quantity. Conflicting expiry/rate updates on an existing
+  batch are rejected.
+- **Quarantine (`/inventory/quarantine/`)** — Returned stock held separately
+  from sellable inventory, with release controls.
 
-![Stock & batches](screenshots/inventory.png)
+![Product batch details](screenshots/inventory.png)
 
 ## Purchasing
 
-- **Record Purchase** (`/purchase/new/`) — multi-line supplier bill entry:
-  searchable product selection, a batch number, and the exact expiry date for each item,
-  tax-inclusive or -exclusive rates, free units, per-line discounts
-  (optional, default to zero), freight and adjustments (added to totals and
-  the supplier ledger, with no additional GST applied to them), and GST
-  that defaults from the product but can be overridden per line.
-  MRP and sale rate are entered per selected unit; MRP must convert exactly
-  to two decimal places per middle pack, and sale rate is stored per base
-  unit rounded to four decimal places.
-- **Purchase Bills** (`/purchase/`) — list/detail of finalized purchases.
+- **Record Purchase (`/purchase/new/`)** — Compact, horizontally scrollable
+  line-by-line spreadsheet entry UI:
+  - Header: supplier, bill date, supplier invoice no/date, invoice type,
+    payment mode, tax-inclusive toggle, freight, and adjustment (no extra GST
+    is applied to freight/adjustments).
+  - Lines: short-code quick-pick (`Code` + `Enter` jumps straight to `Batch No`),
+    floating searchable product dropdown, batch number, exact expiry date,
+    MRP, rate, sale rate, quantity, free quantity, optional discount (defaults
+    to `0`), and optional GST override (placeholder shows the product default).
+  - **Unpack-on-receipt:** purchasing a single-component composite (e.g.,
+    `1 × Box` where `Box → 10 × Strip`) automatically unpacks `10` onto the
+    component `Strip` batch and divides MRP/sale rate accordingly.
+    Multi-component kits cannot be purchased directly.
+  - Keyboard shortcuts: `Code` + `Enter` quick pick, `F2` product search,
+    `Alt+N` add row, `Enter` next/new row, `Alt+S` finalize.
+- **Purchase Bills (`/purchase/`)** — List/detail of finalized purchases.
   Purchase cancellation is not implemented.
-- **Purchase Debit Notes** (`/purchase/returns/`) — partial purchase
-  returns, including expiry returns that have no original purchase
-  reference (the operator supplies the supplier, agreed tax-exclusive
-  credit rate, and GST — these require accountant review). Returned stock
-  can be quarantined and released separately.
+- **Purchase Debit Notes (`/purchase/returns/`)** — Partial purchase returns,
+  including expiry returns without an original purchase reference (the operator
+  supplies supplier, agreed tax-exclusive credit rate, and GST — these require
+  accountant review).
+
+![Purchase entry](screenshots/purchase_new.png)
 
 ## Sales billing
 
-- **Create Sales Bill** (`/billing/new/`) — the primary operator workflow:
-  - Customer search/selection, bill date, invoice type (Tax Invoice / Bill
-    of Supply), payment mode (Credit / Cash / UPI), bill-level discount,
-    freight, and adjustment.
-  - Line items: searchable product selection and that product's available
-    batches (FEFO-ordered — earliest expiry first), unit (Box/Strip/Unit),
-    quantity and free quantity, tax-exclusive
-    rate (defaulted from the batch's per-unit sale rate, operator can
-    override), and line discount.
-    Selecting a batch shows its available stock in base units as of when
-    the form loaded; finalizing rechecks current stock.
-  - A **live, read-only estimate** recalculates totals as you type, using
-    the same Decimal tax/rounding logic as final posting; it warns if a
-    credit sale would exceed the customer's credit limit (non-blocking).
-  - Keyboard shortcuts: `F2` product search, `Enter` next field, `Alt+S`
-    finalize.
-  - Finalizing deducts stock (atomically, with locking to prevent
-    overselling under concurrent requests), posts the customer ledger, and
-    assigns the next invoice number for the tenant/financial year.
-  - A submission key prevents a duplicated/replayed form from creating two
-    invoices.
+- **New Sales Bill (`/billing/new/`)** — Redesigned primary billing workflow:
+  - Top 4-column metadata card: searchable **Customer** combobox, locked
+    read-only **Bill No** preview (does not reserve or increment sequence
+    numbers on load), **Bill Date**, and **Payment Mode**.
+  - **Bill Items** table with `Base` / `Composite` pill badges, automatic FEFO
+    batch preselection (with available stock hint or `FEFO kit` badge for
+    multi-component kits), `Qty`, `Free`, `Rate (₹)` (tax-exclusive, defaulted
+    from batch sale rate), `Disc %`, live `GST %`, and live line `Amount (₹)`
+    (GST-inclusive on Tax Invoices).
+  - **Stock Impact & Notes**: live **Auto-deduction** callout showing exact
+    standard items, composite packs, and total underlying units to be deducted
+    (switches to an amber warning when a batch is missing), invoice notes, and a
+    collapsible **Invoice Options** panel (`invoice_type`, `bill_discount_pct`,
+    `freight`, `adjustment`).
+  - **Bill Summary**: `Subtotal`, `Discount`, `CGST`/`SGST` or `IGST`,
+    `Freight`/`Adjustment`/`Round-off`, **Grand Total**, projected customer
+    balance, and non-blocking credit-limit warning. Uses a local estimate until
+    a customer and complete lines exist, then switches to the server preview.
+  - Clicking **Generate & Print Bill** redirects to the invoice detail page
+    with a confirmation banner containing direct **Print Bill** and
+    **Download PDF** actions.
+  - Keyboard shortcuts: `Code` + `Enter` quick pick (auto-selects FEFO batch
+    and jumps to `Qty`), `F2` product search, `Alt+N` add row, `Enter`
+    next/new row, `Alt+S` finalize.
+  - Atomic stock locking and submission keys prevent overselling and duplicate
+    submissions.
 
-![Create sales bill](screenshots/billing_new.png)
+![New sales bill](screenshots/billing_new.png)
 
-- **Sales Bills** (`/billing/`) — list/detail, with print (`/print/`) and
-  PDF (`/pdf/`) views rendering an A5 invoice via WeasyPrint.
-- **Credit Notes** (`/billing/returns/`) — partial sales returns with their
-  own print/PDF views; posts stock and ledger reversals.
+- **Sales Bills (`/billing/`)** — List/detail views with derived payment
+  statuses (`Paid`, `Partially Paid`, `Due`, `Overdue`), print (`/print/`) and
+  A5 WeasyPrint PDF (`/pdf/`) views.
+- **Record Payment (`/billing/<id>/pay/`)** — Direct payment recording against
+  a finalized credit sales invoice, creating an allocated receipt voucher.
+- **Credit Notes (`/billing/returns/`)** — Partial sales returns restoring
+  stock (or moving it to quarantine) via `SalesItemConsumption`, with print/PDF
+  views and ledger reversals.
 
 ## Finance (ledger)
 
-- **Payments & Receipts** (`/ledger/vouchers/`) — record customer
-  receipts, supplier payments, and customer refunds, with optional
-  allocation to specific credit sales/purchases.
-- **Receivables & Payables** (`/ledger/outstanding/`) — party balances and
+- **Payments & Receipts (`/ledger/vouchers/`)** — Record customer receipts,
+  supplier payments, and customer refunds, with optional allocation to specific
+  credit sales/purchases.
+- **Receivables & Payables (`/ledger/outstanding/`)** — Party balances and
   basic ageing. Voucher/allocation cancellation is not implemented.
 
 ## Reports & exports (`/reports/`)
@@ -112,12 +167,14 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
 > Working summaries only — **not** official GST filing formats. Reconcile
 > with a qualified accountant before relying on any of these for filing.
 
-![Reports & exports](screenshots/reports.png)
+| Profit & Loss | Reports & exports |
+| --- | --- |
+| ![Profit and Loss](screenshots/pnl.png) | ![Reports & exports](screenshots/reports.png) |
 
 | Report | Format | Notes |
 | --- | --- | --- |
-| Profit & Loss | View + CSV + JSON | Taxable sales and purchases net of returns, with saved report filters and dashboard presets for rolling months, financial year to date and its four quarters. Custom report dates are inclusive. Their difference is not profit: historical cost of goods sold, inventory changes and expenses are not included. |
-| Stock Valuation | CSV | Includes expired and quarantined stock; MRP assumes the middle pack |
+| Profit & Loss | View + CSV + JSON | Taxable sales and purchases net of returns with Chart.js bar/line toggle, saved browser filters, and presets (`3`/`6`/`12` months to date, current Indian FY to date, and its four quarters) plus custom inclusive ranges up to 24 calendar months. JSON also returns `expenses` and `difference_pct`. Not accounting profit: historical COGS, inventory changes, and operating expenses are excluded. |
+| Stock Valuation | CSV | Includes expired and quarantined stock; valued directly in each standard product's stocked unit (`mrp × current_qty`). |
 | Sales Register | CSV (by month) | Excludes credit notes — export the credit note register separately |
 | Sales Tax Summary (HSN) | CSV (by month) | HSN-wise GST summary |
 | Purchase Register | CSV (by month) | Excludes debit notes — export the debit note register separately |
@@ -126,14 +183,15 @@ All master lists are tenant-scoped and searchable; writes are admin-only.
 
 ## API
 
-JWT-authenticated REST endpoints for products, batches, parties, sales,
-purchases, returns, and vouchers, all tenant-scoped. See
-[api.md](api.md) for details and `/api/docs/` for interactive, browsable
-documentation.
+JWT-authenticated REST endpoints for products (including `short_code`,
+`is_composite`, `unit_label`, `components`), batches, parties, sales,
+purchases, returns, and vouchers — all tenant-scoped. See [api.md](api.md) for
+details and `/api/docs/` for interactive documentation.
 
 ## PWA / offline
 
 The app is installable as a PWA. Offline mode currently shows a generic
 "you're offline" fallback page only — no business data or transactions are
-cached for offline use yet. Authenticated and JWT responses are sent with
-`no-store` so sensitive data isn't cached by the browser.
+cached for offline use yet. Authenticated, login/signup/password-reset, and JWT
+responses are sent with `private, no-store` so sensitive data isn't cached by
+the browser.

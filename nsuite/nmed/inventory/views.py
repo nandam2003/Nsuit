@@ -5,6 +5,7 @@ from uuid import UUID
 from django.contrib import messages
 from django.core.exceptions import SuspiciousOperation, ValidationError
 from django.db.models import (
+    Case,
     Count,
     DecimalField,
     ExpressionWrapper,
@@ -14,8 +15,10 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    When,
 )
 from django.db.models.functions import Coalesce
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -330,6 +333,92 @@ def _group_rows(rows):
 
 VALID_BATCH_STATUSES = {"", "active", "short", "critical", "expired", "quarantined"}
 VALID_STOCK_FILTERS = {"", "in_stock", "low_stock", "out_of_stock"}
+SUGGEST_LIMIT = 8
+
+
+def _filter_inventory_queryset(queryset, item_type, query):
+    if item_type == "single":
+        queryset = queryset.filter(is_composite=False)
+    elif item_type == "composite":
+        queryset = queryset.filter(is_composite=True)
+
+    if query:
+        queryset = queryset.filter(
+            Q(name__icontains=query)
+            | Q(short_code__icontains=query)
+            | Q(manufacturer__name__icontains=query)
+            | Q(manufacturer__short_code__icontains=query)
+            | Q(batches__batch_number__icontains=query)
+            | Q(components__component__name__icontains=query)
+            | Q(components__component__short_code__icontains=query)
+        ).distinct()
+    return queryset
+
+
+class InventorySuggestView(TenantRequiredMixin, View):
+    def get(self, request):
+        query = request.GET.get("q", "").strip()
+        if not query:
+            return JsonResponse({"results": []})
+
+        item_type = request.GET.get("type", "").strip().lower()
+        tenant_id = request.user.tenant_id
+
+        qty_subquery = (
+            Batch.objects.filter(
+                tenant_id=tenant_id, product_id=OuterRef("pk"), current_qty__gt=0
+            )
+            .values("product_id")
+            .annotate(total=Sum("current_qty"))
+            .values("total")[:1]
+        )
+
+        qs = (
+            Product.objects.select_related("manufacturer")
+            .annotate(
+                total_qty=Coalesce(Subquery(qty_subquery, output_field=IntegerField()), 0),
+                _rank=Case(
+                    When(short_code__iexact=query, then=0),
+                    When(short_code__istartswith=query, then=1),
+                    When(name__istartswith=query, then=2),
+                    default=3,
+                    output_field=IntegerField(),
+                ),
+            )
+        )
+        qs = _filter_inventory_queryset(qs, item_type, query)
+        matches = list(qs.order_by("_rank", "name", "pk")[:SUGGEST_LIMIT])
+
+        product_ids = [p.pk for p in matches]
+        matched_batches = {}
+        if product_ids:
+            for b in (
+                Batch.objects.filter(
+                    tenant_id=tenant_id,
+                    product_id__in=product_ids,
+                    batch_number__icontains=query,
+                    current_qty__gt=0,
+                )
+                .order_by("expiry_date", "batch_number")
+                .values("product_id", "batch_number")
+            ):
+                matched_batches.setdefault(b["product_id"], b["batch_number"])
+
+        results = [
+            {
+                "id": str(p.pk),
+                "name": p.name,
+                "short_code": p.short_code or "",
+                "manufacturer": p.manufacturer.name if p.manufacturer_id else "",
+                "is_composite": p.is_composite,
+                "is_active": p.is_active,
+                "unit": p.display_unit,
+                "total_qty": p.total_qty,
+                "matched_batch": matched_batches.get(p.pk, ""),
+            }
+            for p in matches
+        ]
+        return JsonResponse({"results": results})
 
 
 class InventoryListView(TenantRequiredMixin, ListView):
@@ -365,22 +454,8 @@ class InventoryListView(TenantRequiredMixin, ListView):
             )
         )
         item_type = self.request.GET.get("type", "").strip().lower()
-        if item_type == "single":
-            queryset = queryset.filter(is_composite=False)
-        elif item_type == "composite":
-            queryset = queryset.filter(is_composite=True)
-
         query = self.request.GET.get("q", "").strip()
-        if query:
-            queryset = queryset.filter(
-                Q(name__icontains=query)
-                | Q(short_code__icontains=query)
-                | Q(manufacturer__name__icontains=query)
-                | Q(manufacturer__short_code__icontains=query)
-                | Q(batches__batch_number__icontains=query)
-                | Q(components__component__name__icontains=query)
-                | Q(components__component__short_code__icontains=query)
-            ).distinct()
+        queryset = _filter_inventory_queryset(queryset, item_type, query)
         return queryset.order_by("name", "pk")
 
     def get_context_data(self, **kwargs):
