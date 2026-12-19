@@ -1,6 +1,49 @@
 {% extends "core/base.html" %}
 {% block title %}Stock &amp; Batches | NMed{% endblock %}
 {% block nav_inventory %}active{% endblock %}
+{% block extra_head %}
+<style>
+  .sb-search { position: relative; }
+  .sb-search__menu {
+    position: absolute; top: calc(100% + 5px); left: 0; z-index: 80;
+    width: max(100%, 340px); max-width: min(440px, calc(100vw - 2rem));
+    max-height: 320px; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: .55rem; box-shadow: var(--shadow-m);
+    padding: .25rem 0;
+  }
+  .sb-search__menu[hidden] { display: none; }
+  .sb-suggest-item {
+    display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+    padding: .55rem .8rem; cursor: pointer;
+    border-bottom: 1px solid var(--border-l);
+    transition: background .1s ease;
+  }
+  .sb-suggest-item:last-child { border-bottom: none; }
+  .sb-suggest-item:hover,
+  .sb-suggest-item--active { background: #f0f6ff; }
+  .sb-suggest-main { min-width: 0; flex: 1; }
+  .sb-suggest-title {
+    display: flex; align-items: center; gap: .4rem; flex-wrap: wrap;
+    font-size: .85rem; font-weight: 600; color: var(--text); line-height: 1.3;
+  }
+  .sb-suggest-title mark {
+    background: #dbeafe; color: #1e40af; border-radius: .18rem; padding: 0 .08rem;
+  }
+  .sb-suggest-meta {
+    font-size: .74rem; color: var(--text-s); margin-top: .15rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sb-suggest-qty {
+    font-size: .75rem; font-weight: 600; color: var(--text-s);
+    white-space: nowrap; font-variant-numeric: tabular-nums; flex-shrink: 0;
+  }
+  .sb-suggest-qty--zero { color: var(--danger); }
+  .sb-suggest-empty {
+    padding: .65rem .85rem; font-size: .82rem; color: var(--text-s);
+  }
+</style>
+{% endblock %}
 {% block content %}
 
 <nav class="sb-breadcrumb" aria-label="Breadcrumb">
@@ -33,9 +76,10 @@
 
 <!-- Filter toolbar -->
 <form method="get" class="sb-filter-bar" id="sb-filter-form" role="search">
-  <div class="sb-search">
+  <div class="sb-search" id="sb-search-box">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-    <input name="q" value="{{ request.GET.q }}" placeholder="Search items, batches, SKU…" aria-label="Search items, batches, or SKU">
+    <input id="sb-search-input" type="search" name="q" value="{{ request.GET.q }}" autocomplete="off" placeholder="Search items, batches, SKU…" aria-label="Search items, batches, or SKU" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sb-search-menu">
+    <div id="sb-search-menu" class="sb-search__menu" role="listbox" hidden></div>
   </div>
 
   <div class="sb-select-pill">
@@ -334,6 +378,262 @@
       });
     });
   });
+
+  // Live product suggestions for Stock & Batches search bar
+  var searchBox = document.getElementById('sb-search-box');
+  var searchInput = document.getElementById('sb-search-input');
+  var searchMenu = document.getElementById('sb-search-menu');
+  var filterForm = document.getElementById('sb-filter-form');
+  var typeSelect = document.getElementById('sb-type');
+  var suggestUrl = "{% url 'inventory_suggest' %}";
+
+  if (searchBox && searchInput && searchMenu && filterForm) {
+    var timer = null;
+    var controller = null;
+    var items = [];
+    var activeIndex = -1;
+    var lastQuery = '';
+    var hasLoaded = false;
+
+    function closeMenu() {
+      searchMenu.hidden = true;
+      searchInput.setAttribute('aria-expanded', 'false');
+      searchInput.removeAttribute('aria-activedescendant');
+      activeIndex = -1;
+    }
+
+    function openMenu() {
+      if (!searchMenu.children.length) return;
+      searchMenu.hidden = false;
+      searchInput.setAttribute('aria-expanded', 'true');
+    }
+
+    function setActive(index) {
+      var options = searchMenu.querySelectorAll('.sb-suggest-item');
+      options.forEach(function (el) {
+        el.classList.remove('sb-suggest-item--active');
+        el.setAttribute('aria-selected', 'false');
+      });
+      activeIndex = index;
+      if (index >= 0 && index < options.length) {
+        var el = options[index];
+        el.classList.add('sb-suggest-item--active');
+        el.setAttribute('aria-selected', 'true');
+        searchInput.setAttribute('aria-activedescendant', el.id);
+        var mRect = searchMenu.getBoundingClientRect();
+        var eRect = el.getBoundingClientRect();
+        if (eRect.top < mRect.top) {
+          searchMenu.scrollTop -= mRect.top - eRect.top;
+        } else if (eRect.bottom > mRect.bottom) {
+          searchMenu.scrollTop += eRect.bottom - mRect.bottom;
+        }
+      } else {
+        searchInput.removeAttribute('aria-activedescendant');
+      }
+    }
+
+    function appendHighlighted(parent, text, query) {
+      if (!query) {
+        parent.appendChild(document.createTextNode(text));
+        return;
+      }
+      var lowerText = text.toLocaleLowerCase();
+      var lowerQuery = query.toLocaleLowerCase();
+      var start = 0;
+      var idx = lowerText.indexOf(lowerQuery, start);
+      while (idx !== -1) {
+        if (idx > start) {
+          parent.appendChild(document.createTextNode(text.slice(start, idx)));
+        }
+        var mark = document.createElement('mark');
+        mark.textContent = text.slice(idx, idx + query.length);
+        parent.appendChild(mark);
+        start = idx + query.length;
+        idx = lowerText.indexOf(lowerQuery, start);
+      }
+      if (start < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(start)));
+      }
+    }
+
+    function selectItem(item) {
+      searchInput.value = item.name;
+      closeMenu();
+      filterForm.submit();
+    }
+
+    function renderResults(results, query) {
+      items = results;
+      activeIndex = -1;
+      searchMenu.textContent = '';
+
+      if (!results.length) {
+        var empty = document.createElement('div');
+        empty.className = 'sb-suggest-empty';
+        empty.textContent = 'No matching products';
+        searchMenu.appendChild(empty);
+        openMenu();
+        return;
+      }
+
+      results.forEach(function (item, idx) {
+        var row = document.createElement('div');
+        row.className = 'sb-suggest-item';
+        row.id = 'sb-suggest-opt-' + idx;
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', 'false');
+
+        var main = document.createElement('div');
+        main.className = 'sb-suggest-main';
+
+        var title = document.createElement('div');
+        title.className = 'sb-suggest-title';
+        if (item.short_code) {
+          var code = document.createElement('span');
+          code.className = 'combo__code-badge';
+          code.textContent = item.short_code;
+          title.appendChild(code);
+        }
+        var nameSpan = document.createElement('span');
+        appendHighlighted(nameSpan, item.name, query);
+        title.appendChild(nameSpan);
+
+        if (item.is_composite) {
+          var compBadge = document.createElement('span');
+          compBadge.className = 'badge badge-blue';
+          compBadge.style.fontSize = '.66rem';
+          compBadge.style.padding = '.08rem .42rem';
+          compBadge.textContent = 'Composite';
+          title.appendChild(compBadge);
+        }
+        if (!item.is_active) {
+          var inact = document.createElement('span');
+          inact.className = 'badge badge-gray';
+          inact.style.fontSize = '.66rem';
+          inact.style.padding = '.08rem .42rem';
+          inact.textContent = 'Inactive';
+          title.appendChild(inact);
+        }
+
+        main.appendChild(title);
+
+        var metaParts = [];
+        if (item.manufacturer) metaParts.push(item.manufacturer);
+        if (item.matched_batch) metaParts.push('Batch: ' + item.matched_batch);
+        if (metaParts.length) {
+          var meta = document.createElement('div');
+          meta.className = 'sb-suggest-meta';
+          meta.textContent = metaParts.join(' · ');
+          main.appendChild(meta);
+        }
+
+        row.appendChild(main);
+
+        if (!item.is_composite) {
+          var qty = document.createElement('span');
+          qty.className = 'sb-suggest-qty' + (item.total_qty === 0 ? ' sb-suggest-qty--zero' : '');
+          qty.textContent = item.total_qty.toLocaleString() + ' ' + item.unit;
+          row.appendChild(qty);
+        }
+
+        row.addEventListener('mousedown', function (e) {
+          e.preventDefault();
+          selectItem(item);
+        });
+        row.addEventListener('mouseenter', function () {
+          setActive(idx);
+        });
+
+        searchMenu.appendChild(row);
+      });
+
+      openMenu();
+    }
+
+    function fetchSuggestions(query) {
+      if (controller) controller.abort();
+      if (!query) {
+        items = [];
+        hasLoaded = false;
+        searchMenu.textContent = '';
+        closeMenu();
+        return;
+      }
+      controller = new AbortController();
+      var params = new URLSearchParams({ q: query });
+      if (typeSelect && typeSelect.value) {
+        params.set('type', typeSelect.value);
+      }
+      fetch(suggestUrl + '?' + params.toString(), {
+        credentials: 'same-origin',
+        signal: controller.signal,
+        headers: { 'Accept': 'application/json' },
+      })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error('Suggest failed');
+          return resp.json();
+        })
+        .then(function (data) {
+          if (searchInput.value.trim() !== query) return;
+          hasLoaded = true;
+          lastQuery = query;
+          renderResults(data.results || [], query);
+        })
+        .catch(function (err) {
+          if (err && err.name === 'AbortError') return;
+          closeMenu();
+        });
+    }
+
+    searchInput.addEventListener('input', function () {
+      var q = searchInput.value.trim();
+      clearTimeout(timer);
+      if (!q) {
+        fetchSuggestions('');
+        return;
+      }
+      timer = setTimeout(function () { fetchSuggestions(q); }, 150);
+    });
+
+    searchInput.addEventListener('focus', function () {
+      var q = searchInput.value.trim();
+      if (hasLoaded && q && q === lastQuery) {
+        openMenu();
+      }
+    });
+
+    searchInput.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') {
+        if (searchMenu.hidden) {
+          var q = searchInput.value.trim();
+          if (hasLoaded && q === lastQuery && items.length) {
+            openMenu();
+            setActive(0);
+            e.preventDefault();
+          }
+          return;
+        }
+        if (!items.length) return;
+        e.preventDefault();
+        setActive((activeIndex + 1) % items.length);
+      } else if (e.key === 'ArrowUp') {
+        if (searchMenu.hidden || !items.length) return;
+        e.preventDefault();
+        setActive(activeIndex <= 0 ? items.length - 1 : activeIndex - 1);
+      } else if (e.key === 'Enter') {
+        if (!searchMenu.hidden && activeIndex >= 0 && items[activeIndex]) {
+          e.preventDefault();
+          selectItem(items[activeIndex]);
+        }
+      } else if (e.key === 'Escape') {
+        closeMenu();
+      }
+    });
+
+    document.addEventListener('click', function (e) {
+      if (!searchBox.contains(e.target)) closeMenu();
+    });
+  }
 })();
 </script>
 {% endblock %}
