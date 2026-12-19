@@ -1,0 +1,77 @@
+{% extends "core/base.html" %}
+{% block title %}Customers | NMed{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Customers</div>
+    <div class="page-header__sub">Select a customer to view their invoices, payment history, and pending dues</div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.is_admin %}
+    <a href="{% url 'party_create' %}?type=customer" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Add customer
+    </a>
+    {% endif %}
+    <a href="{% url 'dashboard' %}" class="btn btn-ghost">Dashboard</a>
+  </div>
+</div>
+
+<div class="card">
+  <p class="form-hint" style="margin-bottom:.85rem">Parties marked Supplier &amp; Customer appear in both lists.</p>
+  <form method="get" style="display:flex;align-items:center;gap:.6rem;margin-bottom:1.25rem;flex-wrap:wrap">
+    <input type="hidden" name="type" value="customer">
+    <div class="search-bar" style="max-width:340px;flex:1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input id="search" name="q" value="{{ search }}" placeholder="Search customers by name, phone, GSTIN…" aria-label="Search customers">
+    </div>
+    <button type="submit" class="btn btn-outline btn-sm">Search</button>
+    {% if search %}<a href="?type=customer" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Type</th>
+          <th>Phone</th>
+          <th class="col-num">Bills</th>
+          <th class="col-num">Pending (&#8377;)</th>
+          <th style="width:160px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for record in records %}
+        <tr>
+          <td>
+            <a href="{% url 'customer_overview' record.pk %}" style="font-weight:600">{{ record.name }}</a>
+            {% if not record.is_active %}<span class="badge badge-gray" style="margin-left:.4rem">Inactive</span>{% endif %}
+            {% if record.city %}<div class="text-xs text-muted">{{ record.city }}</div>{% endif %}
+          </td>
+          <td class="text-sm text-muted">{{ record.get_party_type_display }}</td>
+          <td class="text-sm td-mono">{{ record.phone|default:"—" }}</td>
+          <td class="td-num">{{ record.stats.invoice_count }}</td>
+          <td class="td-num" style="font-weight:{% if record.stats.pending_total > 0 %}700{% else %}400{% endif %};color:{% if record.stats.pending_total > 0 %}var(--danger){% else %}var(--text-s){% endif %}">
+            {{ record.stats.pending_total }}
+            {% if record.stats.overdue_count > 0 %}
+            <div class="text-xs" style="color:var(--danger);font-weight:600">{{ record.stats.overdue_count }} overdue</div>
+            {% endif %}
+          </td>
+          <td style="white-space:nowrap;text-align:right">
+            <a href="{% url 'customer_overview' record.pk %}" class="btn btn-outline btn-xs">Overview</a>
+            {% if user.is_admin %}
+            <a href="{% url 'party_update' record.pk %}?type=customer" class="btn btn-ghost btn-xs">Edit</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" style="text-align:center;color:var(--text-s);padding:2rem">
+          No matching records{% if search %} for "{{ search }}"{% endif %}.
+        </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

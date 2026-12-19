@@ -381,10 +381,10 @@ class ReportTests(TestCase):
         purchases_pos = html.index(">Purchases<")
         inventory_pos = html.index(">Inventory<")
         reports_pos = html.index(">Reports<")
-        self.assertTrue(sales_pos < purchases_pos < inventory_pos < reports_pos)
+        self.assertTrue(inventory_pos < sales_pos < purchases_pos < reports_pos)
         self.assertTrue(sales_pos < html.index("Customers") < purchases_pos)
-        self.assertTrue(purchases_pos < html.index("Suppliers") < inventory_pos)
-        self.assertTrue(purchases_pos < html.index("Manufacturers") < inventory_pos)
+        self.assertTrue(purchases_pos < html.index("Suppliers") < reports_pos)
+        self.assertTrue(purchases_pos < html.index("Manufacturers") < reports_pos)
 
         # Verify pnl_json exposes expenses matching the database
         payload = self.client.get(reverse("pnl_json"), {"period": "q3"}).json()

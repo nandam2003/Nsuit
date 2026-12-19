@@ -105,7 +105,9 @@
       select.dispatchEvent(new Event("change", {bubbles: true}));
       if (fromCode) {
         flashRow();
-        if (typeof settings.onCodeMatched === "function") settings.onCodeMatched(option);
+        if (typeof settings.onCodeMatched === "function") {
+          setTimeout(() => settings.onCodeMatched(option), 0);
+        }
       }
     }
 
@@ -204,8 +206,12 @@
         if (items[activeIndex]) items[activeIndex].scrollIntoView({block: "nearest"});
       } else if (event.key === "Enter" && !menu.hidden && activeIndex >= 0 && items[activeIndex]) {
         event.preventDefault();
+        event.stopPropagation();
         items[activeIndex].click();
-        if (typeof settings.onCodeMatched === "function") settings.onCodeMatched(select.selectedOptions[0]);
+        if (typeof settings.onCodeMatched === "function") {
+          const picked = select.selectedOptions[0];
+          setTimeout(() => settings.onCodeMatched(picked), 0);
+        }
       } else if (event.key === "Escape") {
         close();
       }
@@ -280,6 +286,8 @@
           if (items[activeIndex]) items[activeIndex].scrollIntoView({block: "nearest"});
         } else if (event.key === "Enter") {
           event.preventDefault();
+          event.stopPropagation();
+          window.__nmedBlockSubmitUntil = Date.now() + 600;
           // If the live suggestion menu is open with an active highlighted item, pick it!
           if (!menu.hidden && activeAnchor === codeInput && activeIndex >= 0 && items[activeIndex]) {
             const pickedVal = items[activeIndex].dataset.value;

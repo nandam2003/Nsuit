@@ -1,7 +1,9 @@
 # NMed implementation handoff
 
-Last updated: 2026-12-19 (customizable product short codes and compact
-line-by-line spreadsheet entry tables for Sales & Purchase bills). This is
+Last updated: 2026-12-19 (New Sales Bill UI redesign with locked next bill
+number preview, Base/Composite pill badges, live GST/amount columns, Stock
+Impact auto-deduction callout, Bill Summary card, and print-ready confirmation
+banner). This is
 a development handoff, not a claim that the application is ready for medical,
 inventory, accounting, or GST use.
 
@@ -455,6 +457,137 @@ catalog, inventory, purchasing, billing, returns, reports, REST API, and UI:
   - `ruff check d:\NSuit` passed (0 errors); `manage.py check --settings=config.settings.test` passed (0 issues).
   - SQLite tests across `nmed.catalog`, `nmed.billing`, `nmed.purchasing`, and
     `nsuite_core` passed (118 run, OK, 5 skipped).
+
+## New Sales Bill UI redesign (2026-12-19)
+
+- **Catalog widget (`nmed/catalog/widgets.py`)**:
+  - Exposed `data-pack-display` on `ProductSelect` options (additive; existing
+    `data-unit-label`, `data-short-code`, `data-gst-rate`, `data-is-composite`,
+    and `data-components` preserved).
+- **Billing view & detail banner (`nmed/billing/views.py`, `templates/nmed/billing/detail.html`)**:
+  - Added read-only `next_bill_number_preview(tenant, bill_date)` helper using
+    `InvoiceSequence` + `financial_year_for` (never locks or increments the
+    sequence on GET) and passed `next_bill_number` into `SalesCreateView`.
+  - Added `intent=print` handling on `SalesCreateView.post`: clicking
+    **Generate & Print Bill** redirects to `sales_detail?print=1`, which shows
+    a confirmation banner with direct **Print Bill** and **Download PDF**
+    buttons. Standard POSTs (and `Alt+S`) still redirect to `sales_detail`.
+  - `SalesPreviewView` JSON response keys were kept unchanged for exact test
+    compatibility.
+- **Styles (`templates/core/base.html`)**:
+  - Added `.nsb-*` CSS classes (`.nsb-meta-card`, `.nsb-meta-grid`,
+    `.nsb-lock-wrap`, `.nsb-items-card`, `.nsb-table`, `.nsb-bottom-grid`,
+    `.nsb-stock-callout`, `.nsb-notes-row`, `.nsb-options`, `.nsb-summary-list`,
+    `.nsb-grand-total`) reusing existing design tokens and `.sb-type-pill--base`
+    / `.sb-type-pill--composite` pills.
+- **New Sales Bill template (`templates/nmed/billing/form.html`)**:
+  - Updated active sidebar block to `nav_quick_sales`.
+  - Header: **New Sales Bill** title + agency subtitle, **Cancel** outline
+    button, and **Generate & Print Bill** primary button with printer icon.
+    (`Save Draft` was intentionally omitted rather than rendering a non-working
+    button, as NMed currently finalizes sales directly.)
+  - Top 4-column metadata card: searchable **Customer** combobox, locked
+    read-only **Bill No** preview with lock icon, **Bill Date**, and
+    **Payment Mode**.
+  - **Bill Items** card (`#sales-lines-table`) with **+ Add Medicine / Box**
+    button, columns `#`, `Code`, `Medicine & Pack Type` (with live blue Base /
+    purple Composite pill badges), `Batch & Expiry` (FEFO preselected + inline
+    availability hint or purple `FEFO kit` pill), `Qty`, `Free`, `Rate (₹)`,
+    `Disc %`, live `GST %`, GST-inclusive live `Amount (₹)` (or tax-exclusive
+    when Bill of Supply), and remove button. Total column width trimmed to
+    ~1036px to fit desktop viewports without unnecessary horizontal scrolling.
+  - Bottom 2-column split:
+    - **Stock Impact & Notes**: dynamic light-blue **Auto-deduction** callout
+      (counts standard items by unit + composite packs and total underlying
+      units deducted; switches to amber warning when a batch is missing),
+      **Notes** (`form.message`), and a collapsible **Invoice Options** panel
+      (`invoice_type`, `bill_discount_pct`, `freight`, `adjustment`; auto-opens
+      on errors or non-default values).
+    - **Bill Summary**: `Subtotal`, red `-₹...` `Discount` when > 0, `CGST`/
+      `SGST` (with half-rate label when uniform) or `IGST`, non-zero `Freight`/
+      `Adjustment`/`Round-off`, soft-blue **Grand Total:** bar, projected
+      customer balance, and credit-limit warning. Shows a live local estimate
+      before a customer is chosen and switches to the server preview once set.
+  - Preserved all keyboard shortcuts (`Code+Enter`, `F2`, `Alt+N`, `Enter`
+    next/new row, `Alt+S`).
+- **Verification**:
+  - Updated `test_sales_form_starts_with_one_item` and added
+    `test_bill_number_preview_and_generate_print_redirect` in
+    `nmed/billing/test_services.py`.
+  - Real browser end-to-end invoice test run against an isolated temporary
+    SQLite database (synthetic `Medical Agency`, `Apollo Pharmacy`, `PCM`,
+    `PCMB` 5x composite box, `AMX`; temporary server & DB cleaned up afterward;
+    `nsuite_dev` untouched). Issues discovered and fixed:
+    1. **Accidental form submission on `Code + Enter`**: typing a short code and
+       pressing `Enter` could trigger an implicit `POST /billing/new/` submit
+       (reloading the page with `Quantity: This field is required.`). Fixed in
+       `product_search_script.html` and `billing/form.html` by calling
+       `event.stopPropagation()`, deferring `onCodeMatched` focus movement with
+       `setTimeout(..., 0)`, suppressing `Enter` `keypress` inside inputs, and
+       guarding `submit` with `window.__nmedBlockSubmitUntil` (cleared on
+       explicit `#submit-sale-btn` click / `Alt+S`). Re-verified: `PCM + Enter`
+       and `PCMB + Enter` produce zero `POST /billing/new/` submits.
+    2. **Premature `POST /billing/preview/` HTTP 400s**: added
+       `canRequestServerPreview()` in `billing/form.html` so server previews
+       only fire once a customer and complete lines exist; otherwise the local
+       estimate renders cleanly. Re-verified: 0 failed network requests and 0
+       console errors.
+    3. **Rate input digit clipping & spinbuttons**: stripped redundant 3rd/4th
+       trailing zeros in `fmtDefaultRate()` (`28.0000` → `28.00`, `140.0000` →
+       `140.00`), hid native `<input type="number">` spinbuttons in `.nsb-table`,
+       and cleared stale `.entry-errors` as soon as a row is edited.
+    4. **Native `<select>` chevron rendering**: added custom right-aligned SVG
+       chevrons (`appearance: none !important`), replaced `background:`
+       shorthand with `background-color:` on `.nsb-field select`,
+       `.nsb-table select`, `.entry-table select`, `.sb-select-pill select`, and
+       `.control-pill select`, and switched `select:not(.native-select-hidden)`
+       from `display: block` to `display: inline-block` to eliminate Chromium's
+       wrapped native `▼` glyph. (The final `display: inline-block` edit was
+       applied right after the last screenshot run and passed Ruff/check/tests;
+       confirm visually in your browser.)
+    5. **Desktop table fit (`1280×800`)**: trimmed `.nsb-table` `<colgroup>`
+       widths (`min-width: 880px`, `Batch` widened to `182px`) and padding so
+       all 11 columns fit cleanly with zero horizontal overflow at `1280px`.
+    6. **Detail page polish (`billing/detail.html`)**: hid duplicate header
+       `Print`/`PDF` buttons when `?print=1` shows the green confirmation
+       banner, and added `white-space: nowrap` to `PACK`, `BATCH`, and `EXPIRY`
+       so `BT-001` stays on a single line.
+  - Verified live invoice creation (`INV-2026-27-0001`), GST math (`₹595.84` +
+    `₹302.40` + `₹694.40`, Grand Total `₹1,593.00`), Stock Impact callout,
+    and post-sale deductions (`BT-001`: 100 → 70 after 20 strips + 2×5
+    composite boxes; `BT-014`: 60 → 50).
+  - Final automated checks: `ruff check d:\NSuit` (0 errors), `manage.py check
+    --settings=config.settings.test` (0 issues), and SQLite tests across
+    `nmed.billing`, `nmed.catalog`, `nmed.inventory`, and `nmed.purchasing`
+    (113 run, OK, 6 skipped).
+
+## Collapsible sidebar & full-width Inventory table (2026-12-19)
+
+- **Collapsible left-hand sidebar (`templates/core/base.html`)**:
+  - Added a top-bar sidebar toggle button (`#sidebar-toggle`) beside the NMed
+    brand mark and a footer collapse/expand button (`#sidebar-collapse-btn`)
+    inside the sidebar.
+  - Persists collapsed state via `localStorage` (`nmed_sidebar_collapsed`),
+    applied immediately in `<head>` to avoid layout flash on reload.
+  - When collapsed (`html.sidebar-collapsed`), the sidebar narrows from `236px`
+    to `64px` icon-only mode (with `title` tooltips on every `.nav-item`) and
+    `.content-wrap` smoothly expands to reclaim the extra `172px`.
+  - Removed the `max-width: 1380px` cap on `.content-body` and tightened
+    padding to `1.4rem 1.55rem` so wide tables use the full available width.
+  - Wired `#sidebar-toggle` to slide the sidebar drawer open/closed on narrow
+    mobile screens (`<= 480px`).
+- **Compact Stock & Batches table (`templates/core/base.html`, `templates/nmed/inventory/product_list.html`)**:
+  - Tightened `.sb-table` cell padding (`0.62rem/0.75rem` vertical, `0.55rem`
+    horizontal, `1rem` outer edges), shrunk product thumbnails (`38px` → `32px`),
+    compact `.sb-item-cell` (`min-width: 170px; max-width: 260px`), allowed
+    `Unit Ratio` and secondary text lines to wrap cleanly, shortened
+    `View Batches` → `Batches`, and set `.sb-actions` to `flex-wrap: wrap` so
+    `Edit`, `Adjust`, `Batches`, and `Components` remain visible without forcing
+    horizontal scroll.
+- **Verification**:
+  - `ruff check d:\NSuit` passed (0 errors); `manage.py check --settings=config.settings.test` passed (0 issues).
+  - SQLite tests across `nmed.inventory`, `nsuite_core`, and `nmed.billing` passed (**85 run, OK, 3 skipped**).
+  - Interactive browser verification on `/inventory/products/` was canceled by the user before completion.
 
 ## Suggested next steps
 

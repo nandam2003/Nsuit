@@ -1,0 +1,173 @@
+{% extends "core/base.html" %}
+{% block title %}Record Payment &mdash; {{ invoice.bill_number }} | NMed{% endblock %}
+{% block nav_sales %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="page-header__title">Record Payment</div>
+    <div class="page-header__sub">
+      Bill <strong class="td-mono">{{ invoice.bill_number }}</strong> &mdash;
+      <a href="{% url 'customer_overview' invoice.customer_id %}">{{ invoice.customer_snapshot.name|default:invoice.customer.name }}</a>
+      &bull; {{ invoice.bill_date }}
+    </div>
+  </div>
+  <div class="page-header__actions">
+    <a href="{{ next_url }}" class="btn btn-ghost">&larr; Back</a>
+  </div>
+</div>
+
+<!-- Invoice Payment Snapshot -->
+<div class="card" style="margin-bottom:1.15rem">
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.85rem 1.5rem;align-items:center">
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Status</div>
+      <div style="margin-top:.25rem"><span class="badge {{ payment.badge_class }}">{{ payment.status_label }}</span></div>
+    </div>
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Bill Total</div>
+      <div style="font-family:var(--font-mono);font-weight:700;font-size:1.05rem;margin-top:.2rem">&#8377;{{ invoice.net_amount }}</div>
+    </div>
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Already Paid</div>
+      <div style="font-family:var(--font-mono);font-weight:700;font-size:1.05rem;color:var(--success);margin-top:.2rem">&#8377;{{ payment.paid_amount }}</div>
+    </div>
+    {% if payment.returned_amount > 0 %}
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Credit Notes</div>
+      <div style="font-family:var(--font-mono);font-weight:700;font-size:1.05rem;color:var(--text-s);margin-top:.2rem">&#8377;{{ payment.returned_amount }}</div>
+    </div>
+    {% endif %}
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Pending Balance</div>
+      <div style="font-family:var(--font-mono);font-weight:800;font-size:1.15rem;color:var(--danger);margin-top:.2rem">&#8377;{{ payment.outstanding_amount }}</div>
+    </div>
+  </div>
+</div>
+
+<!-- Payment Entry Form -->
+<div class="card" style="max-width:700px;margin-bottom:1.15rem">
+  <div class="card__header">
+    <div>
+      <div class="card__title">Payment Details</div>
+      <div class="card__subtitle">Creates a customer receipt voucher allocated directly to {{ invoice.bill_number }} and updates the customer ledger.</div>
+    </div>
+  </div>
+
+  {% if form.non_field_errors %}
+  <div class="alert alert-danger" role="alert">
+    <div>{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>
+  </div>
+  {% endif %}
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {{ form.submission_key }}
+    <input type="hidden" name="next" value="{{ next_url }}">
+
+    <div class="form-row-2">
+      <div class="form-group">
+        <label for="{{ form.amount.id_for_label }}" class="form-label">{{ form.amount.label }}</label>
+        {{ form.amount }}
+        {% if form.amount.errors %}<div class="form-error">{{ form.amount.errors|join:", " }}</div>{% endif %}
+        <div style="display:flex;gap:.45rem;margin-top:.45rem;flex-wrap:wrap">
+          <button type="button" class="btn btn-outline btn-xs" id="fill-full-btn" data-amount="{{ payment.outstanding_amount }}">Full (&#8377;{{ payment.outstanding_amount }})</button>
+          {% if half_amount %}
+          <button type="button" class="btn btn-ghost btn-xs" id="fill-half-btn" data-amount="{{ half_amount }}" style="border:1px solid var(--border)">Half (&#8377;{{ half_amount }})</button>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="{{ form.voucher_date.id_for_label }}" class="form-label">{{ form.voucher_date.label }}</label>
+        {{ form.voucher_date }}
+        {% if form.voucher_date.errors %}<div class="form-error">{{ form.voucher_date.errors|join:", " }}</div>{% endif %}
+      </div>
+    </div>
+
+    <div class="form-row-2">
+      <div class="form-group">
+        <label for="{{ form.payment_mode.id_for_label }}" class="form-label">{{ form.payment_mode.label }}</label>
+        {{ form.payment_mode }}
+        {% if form.payment_mode.errors %}<div class="form-error">{{ form.payment_mode.errors|join:", " }}</div>{% endif %}
+      </div>
+
+      <div class="form-group">
+        <label for="{{ form.reference_no.id_for_label }}" class="form-label">{{ form.reference_no.label }}</label>
+        {{ form.reference_no }}
+        {% if form.reference_no.errors %}<div class="form-error">{{ form.reference_no.errors|join:", " }}</div>{% endif %}
+      </div>
+    </div>
+
+    <div class="form-row-2">
+      <div class="form-group">
+        <label for="{{ form.bank_name.id_for_label }}" class="form-label">{{ form.bank_name.label }}</label>
+        {{ form.bank_name }}
+        {% if form.bank_name.errors %}<div class="form-error">{{ form.bank_name.errors|join:", " }}</div>{% endif %}
+      </div>
+
+      <div class="form-group">
+        <label for="{{ form.narration.id_for_label }}" class="form-label">{{ form.narration.label }}</label>
+        {{ form.narration }}
+        {% if form.narration.errors %}<div class="form-error">{{ form.narration.errors|join:", " }}</div>{% endif %}
+      </div>
+    </div>
+
+    <div style="display:flex;gap:.65rem;margin-top:.65rem;align-items:center">
+      <button type="submit" class="btn btn-primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+        Record Payment
+      </button>
+      <a href="{{ next_url }}" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+
+{% if payment_allocations %}
+<div class="card" style="max-width:700px">
+  <div class="card__header"><div class="card__title">Previous Payments on This Bill</div></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Receipt #</th>
+          <th>Date</th>
+          <th>Mode</th>
+          <th>Reference</th>
+          <th class="col-num">Amount (&#8377;)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for alloc in payment_allocations %}
+        <tr>
+          <td class="td-mono">{{ alloc.voucher.voucher_number }}</td>
+          <td>{{ alloc.voucher.voucher_date }}</td>
+          <td class="text-sm">{{ alloc.voucher.get_payment_mode_display }}</td>
+          <td class="text-sm text-muted">{{ alloc.voucher.reference_no|default:"—" }}</td>
+          <td class="td-num" style="font-weight:600;color:var(--success)">{{ alloc.amount }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    var input = document.getElementById("{{ form.amount.id_for_label }}");
+    function wire(id) {
+      var btn = document.getElementById(id);
+      if (btn && input) {
+        btn.addEventListener("click", function () {
+          input.value = btn.dataset.amount;
+          input.focus();
+        });
+      }
+    }
+    wire("fill-full-btn");
+    wire("fill-half-btn");
+  })();
+</script>
+{% endblock %}

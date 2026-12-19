@@ -1,0 +1,252 @@
+{% extends "core/base.html" %}
+{% block title %}{{ customer.name }} &mdash; Customer Overview | NMed{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="display:flex;align-items:center;gap:.6rem;flex-wrap:wrap">
+      <div class="page-header__title">{{ customer.name }}</div>
+      <span class="badge badge-blue">{{ customer.get_party_type_display }}</span>
+      {% if not customer.is_active %}<span class="badge badge-gray">Inactive</span>{% endif %}
+    </div>
+    <div class="page-header__sub">
+      {% if customer.city %}{{ customer.city }} &bull; {% endif %}
+      {% if customer.phone %}{{ customer.phone }} &bull; {% endif %}
+      {% if customer.gstin %}<span class="td-mono">GSTIN: {{ customer.gstin }}</span> &bull; {% endif %}
+      Credit terms: {{ customer.credit_period_days }} days
+      {% if customer.credit_limit > 0 %} &bull; Limit: &#8377;{{ customer.credit_limit }}{% endif %}
+    </div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.can_post_invoices or user.is_superuser %}
+    <a href="{% url 'sales_create' %}?customer={{ customer.pk }}" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      New Sales Bill
+    </a>
+    {% endif %}
+    {% if user.can_manage_payments or user.is_superuser %}
+    <a href="{% url 'voucher_create' %}?party={{ customer.pk }}&type=RECEIPT" class="btn btn-outline">Record Receipt</a>
+    {% endif %}
+    {% if user.is_admin %}
+    <a href="{% url 'party_update' customer.pk %}?type=customer" class="btn btn-ghost">Edit</a>
+    {% endif %}
+    <a href="{% url 'party_list' %}?type=customer" class="btn btn-ghost">&larr; Customers</a>
+  </div>
+</div>
+
+<!-- 4-KPI Summary Strip -->
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.95rem;margin-bottom:1.25rem">
+  <div class="card" style="padding:1.05rem 1.25rem;margin:0">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Total Billed</div>
+    <div style="font-size:1.45rem;font-weight:800;font-family:var(--font-mono);margin-top:.25rem">&#8377;{{ total_billed }}</div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">{{ status_counts.all }} invoice{{ status_counts.all|pluralize }}</div>
+  </div>
+  <div class="card" style="padding:1.05rem 1.25rem;margin:0">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Collected</div>
+    <div style="font-size:1.45rem;font-weight:800;font-family:var(--font-mono);color:var(--success);margin-top:.25rem">&#8377;{{ total_paid }}</div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">{{ status_counts.paid }} paid</div>
+  </div>
+  <div class="card" style="padding:1.05rem 1.25rem;margin:0;{% if pending_total > 0 %}border-color:#fecaca;background:#fffbfb{% endif %}">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Pending Payments</div>
+    <div style="font-size:1.45rem;font-weight:800;font-family:var(--font-mono);color:{% if pending_total > 0 %}var(--danger){% else %}var(--success){% endif %};margin-top:.25rem">&#8377;{{ pending_total }}</div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">
+      {% if pending_count > 0 %}
+      {{ pending_count }} bill{{ pending_count|pluralize }}{% if overdue_count > 0 %} &bull; <span style="color:var(--danger);font-weight:600">{{ overdue_count }} overdue (&#8377;{{ overdue_total }})</span>{% endif %}
+      {% else %}
+      All bills settled
+      {% endif %}
+    </div>
+  </div>
+  <div class="card" style="padding:1.05rem 1.25rem;margin:0">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Ledger Balance</div>
+    <div style="font-size:1.45rem;font-weight:800;font-family:var(--font-mono);color:{% if ledger_balance > 0 %}var(--text){% elif ledger_balance < 0 %}var(--success){% else %}var(--text-s){% endif %};margin-top:.25rem">
+      {% if ledger_balance < 0 %}-&#8377;{{ ledger_balance|floatformat:2|cut:"-" }}{% else %}&#8377;{{ ledger_balance|floatformat:2 }}{% endif %}
+    </div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">
+      {% if ledger_balance < 0 %}Advance / credit with us{% elif credit_pct is not None %}{{ credit_pct }}% of credit limit{% else %}Opening + billed &minus; receipts/returns{% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Pending Payments Table -->
+<div class="card" style="margin-bottom:1.25rem">
+  <div class="card__header">
+    <div>
+      <div class="card__title">Pending Payments</div>
+      <div class="card__subtitle">Unpaid and partially paid credit bills, oldest first</div>
+    </div>
+    {% if pending_total > 0 %}
+    <span class="badge badge-red">&#8377;{{ pending_total }} due</span>
+    {% endif %}
+  </div>
+  {% if pending_invoices %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Bill #</th>
+          <th>Bill Date</th>
+          <th>Due Date</th>
+          <th class="col-num">Net (&#8377;)</th>
+          <th class="col-num">Paid (&#8377;)</th>
+          <th class="col-num">Pending (&#8377;)</th>
+          <th>Status</th>
+          <th style="width:130px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inv in pending_invoices %}
+        <tr>
+          <td class="td-mono"><a href="{% url 'sales_detail' inv.pk %}">{{ inv.bill_number }}</a></td>
+          <td style="white-space:nowrap">{{ inv.bill_date }}</td>
+          <td style="white-space:nowrap">
+            {{ inv.payment.due_date }}
+            {% if inv.payment.is_overdue %}
+            <span class="badge badge-red" style="margin-left:.25rem;background:#fef2f2;color:#991b1b">{{ inv.payment.days_overdue }}d overdue</span>
+            {% endif %}
+          </td>
+          <td class="td-num">{{ inv.net_amount }}</td>
+          <td class="td-num" style="color:var(--success)">{{ inv.payment.paid_amount }}</td>
+          <td class="td-num" style="font-weight:700;color:var(--danger)">{{ inv.payment.outstanding_amount }}</td>
+          <td><span class="badge {{ inv.payment.badge_class }}">{{ inv.payment.status_label }}</span></td>
+          <td style="text-align:right;white-space:nowrap">
+            {% if user.can_manage_payments or user.is_superuser %}
+            <a href="{% url 'sales_record_payment' inv.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-primary btn-xs">Record Payment</a>
+            {% else %}
+            <a href="{% url 'sales_detail' inv.pk %}" class="btn btn-ghost btn-xs">View</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div style="text-align:center;color:var(--text-s);padding:1.75rem">No pending payments for {{ customer.name }}.</div>
+  {% endif %}
+</div>
+
+<!-- All Invoices Table -->
+<div class="card" style="margin-bottom:1.25rem">
+  <div class="card__header">
+    <div>
+      <div class="card__title">All Invoices</div>
+      <div class="card__subtitle">Complete billing history for {{ customer.name }}</div>
+    </div>
+    <div style="display:flex;gap:.35rem;flex-wrap:wrap">
+      <a href="?status=all" class="btn btn-sm {% if status_filter == 'all' %}btn-primary{% else %}btn-outline{% endif %}">All ({{ status_counts.all }})</a>
+      <a href="?status=due" class="btn btn-sm {% if status_filter == 'due' %}btn-primary{% else %}btn-outline{% endif %}">Due ({{ status_counts.due }})</a>
+      <a href="?status=partial" class="btn btn-sm {% if status_filter == 'partial' %}btn-primary{% else %}btn-outline{% endif %}">Partially Paid ({{ status_counts.partial }})</a>
+      <a href="?status=paid" class="btn btn-sm {% if status_filter == 'paid' %}btn-primary{% else %}btn-outline{% endif %}">Paid ({{ status_counts.paid }})</a>
+      {% if status_counts.returned > 0 %}
+      <a href="?status=returned" class="btn btn-sm {% if status_filter == 'returned' %}btn-primary{% else %}btn-outline{% endif %}">Returned ({{ status_counts.returned }})</a>
+      {% endif %}
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Bill #</th>
+          <th>Date</th>
+          <th>Mode</th>
+          <th class="col-num">Net (&#8377;)</th>
+          <th class="col-num">Paid (&#8377;)</th>
+          <th class="col-num">Balance (&#8377;)</th>
+          <th>Status</th>
+          <th style="width:155px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inv in invoices %}
+        <tr>
+          <td class="td-mono"><a href="{% url 'sales_detail' inv.pk %}">{{ inv.bill_number }}</a></td>
+          <td style="white-space:nowrap">{{ inv.bill_date }}</td>
+          <td class="text-sm text-muted">{{ inv.get_payment_mode_display }}</td>
+          <td class="td-num">{{ inv.net_amount }}</td>
+          <td class="td-num" style="color:var(--success)">{{ inv.payment.paid_amount }}</td>
+          <td class="td-num" style="font-weight:{% if inv.payment.outstanding_amount > 0 %}700{% else %}400{% endif %};color:{% if inv.payment.outstanding_amount > 0 %}var(--danger){% else %}var(--text-s){% endif %}">
+            {{ inv.payment.outstanding_amount }}
+          </td>
+          <td><span class="badge {{ inv.payment.badge_class }}">{{ inv.payment.status_label }}</span></td>
+          <td style="text-align:right;white-space:nowrap">
+            {% if inv.payment.outstanding_amount > 0 and user.can_manage_payments or inv.payment.outstanding_amount > 0 and user.is_superuser %}
+            <a href="{% url 'sales_record_payment' inv.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-primary btn-xs">Pay</a>
+            {% endif %}
+            <a href="{% url 'sales_detail' inv.pk %}" class="btn btn-ghost btn-xs">View</a>
+            <a href="{% url 'sales_print' inv.pk %}" class="btn btn-ghost btn-xs" target="_blank">Print</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" style="text-align:center;color:var(--text-s);padding:2rem">
+          {% if status_filter != 'all' %}No invoices match this status filter.{% else %}No invoices recorded for this customer yet.{% endif %}
+        </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Payment History & Credit Notes -->
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:1rem;align-items:start">
+  <div class="card" style="margin:0">
+    <div class="card__header">
+      <div class="card__title">Payment History</div>
+      {% if user.can_manage_payments or user.is_superuser %}
+      <a href="{% url 'voucher_create' %}?party={{ customer.pk }}&type=RECEIPT" class="btn btn-outline btn-xs">+ Record Receipt</a>
+      {% endif %}
+    </div>
+    {% if vouchers %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Voucher #</th><th>Date</th><th>Type</th><th>Mode</th><th class="col-num">Amount (&#8377;)</th></tr>
+        </thead>
+        <tbody>
+          {% for v in vouchers %}
+          <tr>
+            <td class="td-mono">
+              {{ v.voucher_number }}
+              {% if v.allocations.all %}
+              <div class="text-xs text-muted">
+                {% for a in v.allocations.all %}{{ a.invoice.bill_number }}{% if not forloop.last %}, {% endif %}{% endfor %}
+              </div>
+              {% endif %}
+            </td>
+            <td style="white-space:nowrap">{{ v.voucher_date }}</td>
+            <td><span class="badge {% if v.voucher_type == 'RECEIPT' %}badge-green{% else %}badge-yellow{% endif %}">{{ v.get_voucher_type_display }}</span></td>
+            <td class="text-sm">{{ v.get_payment_mode_display }}</td>
+            <td class="td-num" style="font-weight:600">{{ v.amount }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div style="text-align:center;color:var(--text-s);padding:1.5rem">No payment vouchers recorded yet.</div>
+    {% endif %}
+  </div>
+
+  {% if credit_notes %}
+  <div class="card" style="margin:0">
+    <div class="card__header"><div class="card__title">Credit Notes (Returns)</div></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Credit Note #</th><th>Date</th><th>Against Bill</th><th class="col-num">Amount (&#8377;)</th></tr>
+        </thead>
+        <tbody>
+          {% for cn in credit_notes %}
+          <tr>
+            <td class="td-mono"><a href="{% url 'sales_return_detail' cn.pk %}">{{ cn.credit_note_number }}</a></td>
+            <td style="white-space:nowrap">{{ cn.credit_note_date }}</td>
+            <td class="td-mono"><a href="{% url 'sales_detail' cn.original_invoice_id %}">{{ cn.original_invoice.bill_number }}</a></td>
+            <td class="td-num">{{ cn.net_amount }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

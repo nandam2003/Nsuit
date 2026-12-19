@@ -136,14 +136,14 @@
     <table class="sb-table">
       <thead>
         <tr>
-          <th>Item / SKU</th>
+          <th style="min-width:190px">Item / SKU</th>
           <th>Type</th>
           <th>Batch ID</th>
           <th>Unit Ratio</th>
           <th>Available Stock</th>
           <th class="col-num">Total Stock</th>
           <th>Status</th>
-          <th>Actions</th>
+          <th style="min-width:130px">Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -206,7 +206,7 @@
           </td>
 
           <td>
-            <span class="text-sm" style="color:#334155;white-space:nowrap">{{ row.unit_ratio }}</span>
+            <span class="text-sm" style="color:#334155;line-height:1.25;display:inline-block">{{ row.unit_ratio }}</span>
           </td>
 
           <td>
@@ -233,12 +233,12 @@
                 <a href="{% url 'opening_stock' %}?product={{ p.pk }}" class="sb-action-link">Adjust</a>
                 <span class="sb-action-dot" aria-hidden="true">&middot;</span>
                 {% endif %}
-                <a href="{% url 'inventory_product' p.pk %}" class="sb-action-link">View Batches</a>
+                <a href="{% url 'inventory_product' p.pk %}" class="sb-action-link">Batches</a>
               {% else %}
                 <button type="button" class="sb-action-link" data-toggle-comp="comp-{{ p.pk }}" aria-expanded="false">Components</button>
                 {% if row.is_single_component %}
                 <span class="sb-action-dot" aria-hidden="true">&middot;</span>
-                <a href="{% url 'inventory_product' row.single_component.component.pk %}" class="sb-action-link">View Batches</a>
+                <a href="{% url 'inventory_product' row.single_component.component.pk %}" class="sb-action-link">Batches</a>
                 {% endif %}
               {% endif %}
             </div>
