@@ -1,20 +1,37 @@
+from decimal import Decimal
+
+from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import DetailView, ListView
-from nsuite_core.permissions import BillingRequiredMixin, TenantRequiredMixin
+from nsuite_core.permissions import (
+    AccountantRequiredMixin,
+    BillingRequiredMixin,
+    TenantRequiredMixin,
+)
+from nsuite_core.utils.dates import financial_year_for
 from nsuite_core.utils.text import amount_in_words
+
+from nmed.ledger.models import PaymentAllocation, PaymentVoucher
+from nmed.ledger.services import InvoiceAllocation, post_voucher
+from nmed.tenants.models import InvoiceSequence
 
 from .forms import (
     SalesEntryForm,
     SalesLineFormSet,
+    SalesPaymentForm,
     SalesReturnForm,
     SalesReturnLineFormSet,
     customer_current_balance,
 )
 from .models import SalesInvoice, SalesReturn
+from .payment_status import ZERO_MONEY, annotate_sales_invoices, attach_payment_summary
 from .pdf_service import PdfResponseMixin
 from .return_service import ReturnLine, post_sales_return
 from .services import SalesLine, calculate_invoice_amounts, post_sale
@@ -27,7 +44,60 @@ class SalesListView(TenantRequiredMixin, ListView):
     context_object_name = "invoices"
 
     def get_queryset(self):
-        return super().get_queryset().order_by("-bill_date", "-created_at")
+        queryset = annotate_sales_invoices(
+            super().get_queryset().select_related("customer")
+        ).order_by("-bill_date", "-created_at")
+        search = self.request.GET.get("q", "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(bill_number__icontains=search) | Q(customer__name__icontains=search)
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        today = timezone.localdate()
+        all_invoices = list(context["invoices"])
+        status_filter = self.request.GET.get("status", "all").lower()
+        if status_filter not in ("all", "due", "partial", "paid", "pending", "returned"):
+            status_filter = "all"
+
+        total_billed = ZERO_MONEY
+        total_paid = ZERO_MONEY
+        total_due = ZERO_MONEY
+        counts = {"all": 0, "due": 0, "partial": 0, "paid": 0, "pending": 0, "returned": 0}
+        filtered = []
+
+        for invoice in all_invoices:
+            summary = attach_payment_summary(invoice, today=today)
+            if invoice.status == SalesInvoice.Status.FINAL:
+                total_billed += invoice.net_amount
+                total_paid += summary.paid_amount
+                total_due += summary.outstanding_amount
+            counts["all"] += 1
+            key = summary.status.lower()
+            if key in counts:
+                counts[key] += 1
+            if summary.status in ("DUE", "PARTIAL"):
+                counts["pending"] += 1
+
+            if (
+                status_filter == "all"
+                or (status_filter == "pending" and summary.status in ("DUE", "PARTIAL"))
+                or key == status_filter
+            ):
+                filtered.append(invoice)
+
+        context.update(
+            invoices=filtered,
+            status_filter=status_filter,
+            search=self.request.GET.get("q", "").strip(),
+            summary_total_billed=total_billed,
+            summary_total_paid=total_paid,
+            summary_total_due=total_due,
+            status_counts=counts,
+        )
+        return context
 
 
 class SalesDetailView(TenantRequiredMixin, DetailView):
@@ -35,8 +105,28 @@ class SalesDetailView(TenantRequiredMixin, DetailView):
     template_name = "nmed/billing/detail.html"
     context_object_name = "invoice"
 
+    def get_queryset(self):
+        return annotate_sales_invoices(super().get_queryset().select_related("customer"))
+
     def get_context_data(self, **kwargs):
-        return super().get_context_data(amount_words=amount_in_words(self.object.net_amount), **kwargs)
+        payment_summary = attach_payment_summary(self.object)
+        allocations = (
+            PaymentAllocation.objects.filter(invoice=self.object)
+            .select_related("voucher")
+            .order_by("voucher__voucher_date", "created_at")
+        )
+        credit_notes = (
+            SalesReturn.objects.filter(
+                original_invoice=self.object, status=SalesReturn.Status.FINAL
+            ).order_by("credit_note_date", "created_at")
+        )
+        return super().get_context_data(
+            amount_words=amount_in_words(self.object.net_amount),
+            payment_summary=payment_summary,
+            payment_allocations=allocations,
+            credit_notes=credit_notes,
+            **kwargs,
+        )
 
 
 class SalesPrintView(TenantRequiredMixin, DetailView):
@@ -61,13 +151,31 @@ class SalesPdfView(PdfResponseMixin, SalesPrintView):
     pass
 
 
+def next_bill_number_preview(tenant, bill_date=None) -> str:
+    """Return the expected next sales invoice number without locking or incrementing."""
+    year = financial_year_for(bill_date or timezone.localdate())
+    sequence = InvoiceSequence.objects.filter(
+        tenant=tenant, financial_year=year, series_type=InvoiceSequence.SeriesType.SALE
+    ).first()
+    prefix = sequence.prefix if sequence else tenant.invoice_prefix
+    next_number = (sequence.last_number if sequence else 0) + 1
+    return f"{prefix}-{year}-{next_number:04d}"
+
+
 class SalesCreateView(BillingRequiredMixin, TenantRequiredMixin, View):
     template_name = "nmed/billing/form.html"
 
     def get(self, request):
+        initial = {"invoice_type": request.user.tenant.default_invoice_type}
+        customer_id = request.GET.get("customer", "").strip()
+        form = SalesEntryForm(initial=initial)
+        if customer_id:
+            if form.fields["customer"].queryset.filter(pk=customer_id).exists():
+                form.initial["customer"] = customer_id
         return render(request, self.template_name, {
-            "form": SalesEntryForm(initial={"invoice_type": request.user.tenant.default_invoice_type}),
+            "form": form,
             "formset": SalesLineFormSet(prefix="lines"),
+            "next_bill_number": next_bill_number_preview(request.user.tenant),
         })
 
     def post(self, request):
@@ -99,8 +207,15 @@ class SalesCreateView(BillingRequiredMixin, TenantRequiredMixin, View):
             except ValidationError as exc:
                 form.add_error(None, exc)
             else:
-                return redirect("sales_detail", pk=invoice.pk)
-        return render(request, self.template_name, {"form": form, "formset": formset})
+                url = reverse("sales_detail", args=[invoice.pk])
+                if request.POST.get("intent") == "print":
+                    return redirect(f"{url}?print=1")
+                return redirect(url)
+        return render(request, self.template_name, {
+            "form": form,
+            "formset": formset,
+            "next_bill_number": next_bill_number_preview(request.user.tenant),
+        })
 
 
 class SalesPreviewView(BillingRequiredMixin, TenantRequiredMixin, View):
@@ -217,6 +332,99 @@ class SalesReturnPrintView(SalesReturnDetailView):
 
 class SalesReturnPdfView(PdfResponseMixin, SalesReturnPrintView):
     pass
+
+
+class SalesPaymentCreateView(AccountantRequiredMixin, TenantRequiredMixin, View):
+    template_name = "nmed/billing/record_payment.html"
+
+    def get_invoice(self):
+        return get_object_or_404(
+            annotate_sales_invoices(
+                SalesInvoice.objects.filter(status=SalesInvoice.Status.FINAL).select_related("customer")
+            ),
+            pk=self.kwargs["pk"],
+        )
+
+    def get_next_url(self, request, invoice):
+        candidate = request.POST.get("next") or request.GET.get("next") or ""
+        if candidate and url_has_allowed_host_and_scheme(
+            candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+        ):
+            return candidate
+        return reverse("sales_detail", args=[invoice.pk])
+
+    def get(self, request, pk):
+        invoice = self.get_invoice()
+        payment = attach_payment_summary(invoice)
+        next_url = self.get_next_url(request, invoice)
+        if invoice.payment_mode != SalesInvoice.PaymentMode.CREDIT:
+            messages.info(request, f"Bill {invoice.bill_number} was recorded as {invoice.get_payment_mode_display()} and is already settled.")
+            return redirect(next_url)
+        if payment.outstanding_amount <= ZERO_MONEY:
+            messages.info(request, f"Bill {invoice.bill_number} has no pending balance.")
+            return redirect(next_url)
+        form = SalesPaymentForm(invoice=invoice, outstanding=payment.outstanding_amount)
+        allocations = (
+            PaymentAllocation.objects.filter(invoice=invoice)
+            .select_related("voucher")
+            .order_by("-voucher__voucher_date", "-created_at")
+        )
+        half_amount = (payment.outstanding_amount / Decimal("2")).quantize(Decimal("0.01"))
+        return render(request, self.template_name, {
+            "invoice": invoice,
+            "payment": payment,
+            "form": form,
+            "payment_allocations": allocations,
+            "half_amount": half_amount if payment.outstanding_amount >= Decimal("1.00") else None,
+            "next_url": next_url,
+        })
+
+    def post(self, request, pk):
+        invoice = self.get_invoice()
+        payment = attach_payment_summary(invoice)
+        next_url = self.get_next_url(request, invoice)
+        if invoice.payment_mode != SalesInvoice.PaymentMode.CREDIT or payment.outstanding_amount <= ZERO_MONEY:
+            messages.info(request, f"Bill {invoice.bill_number} has no pending balance.")
+            return redirect(next_url)
+        form = SalesPaymentForm(request.POST, invoice=invoice, outstanding=payment.outstanding_amount)
+        if form.is_valid():
+            amount = form.cleaned_data["amount"]
+            narration = form.cleaned_data["narration"] or f"Payment against {invoice.bill_number}"
+            try:
+                voucher = post_voucher(
+                    submission_key=form.cleaned_data["submission_key"],
+                    party_id=invoice.customer_id,
+                    voucher_type=PaymentVoucher.VoucherType.RECEIPT,
+                    voucher_date=form.cleaned_data["voucher_date"],
+                    amount=amount,
+                    payment_mode=form.cleaned_data["payment_mode"],
+                    reference_no=form.cleaned_data["reference_no"],
+                    bank_name=form.cleaned_data["bank_name"],
+                    narration=narration,
+                    allocations=(InvoiceAllocation(invoice.pk, amount),),
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc)
+            else:
+                messages.success(
+                    request,
+                    f"Receipt {voucher.voucher_number} of ₹{amount:.2f} recorded for bill {invoice.bill_number}.",
+                )
+                return redirect(next_url)
+        allocations = (
+            PaymentAllocation.objects.filter(invoice=invoice)
+            .select_related("voucher")
+            .order_by("-voucher__voucher_date", "-created_at")
+        )
+        half_amount = (payment.outstanding_amount / Decimal("2")).quantize(Decimal("0.01"))
+        return render(request, self.template_name, {
+            "invoice": invoice,
+            "payment": payment,
+            "form": form,
+            "payment_allocations": allocations,
+            "half_amount": half_amount if payment.outstanding_amount >= Decimal("1.00") else None,
+            "next_url": next_url,
+        })
 
 
 class SalesReturnCreateView(BillingRequiredMixin, TenantRequiredMixin, View):

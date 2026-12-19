@@ -5,7 +5,7 @@
 <div class="page-header">
   <div>
     <div class="page-header__title">Sales Bills</div>
-    <div class="page-header__sub">All finalised sales bills for this organization</div>
+    <div class="page-header__sub">All finalised sales bills and payment status for this organization</div>
   </div>
   <div class="page-header__actions">
     {% if user.can_post_invoices or user.is_superuser %}
@@ -17,7 +17,59 @@
   </div>
 </div>
 
+<!-- Summary KPIs -->
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.9rem;margin-bottom:1.15rem">
+  <div class="card" style="padding:1rem 1.2rem;margin:0">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Total Billed</div>
+    <div style="font-size:1.35rem;font-weight:800;font-family:var(--font-mono);margin-top:.25rem">&#8377;{{ summary_total_billed }}</div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">{{ status_counts.all }} bill{{ status_counts.all|pluralize }}</div>
+  </div>
+  <div class="card" style="padding:1rem 1.2rem;margin:0">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Collected</div>
+    <div style="font-size:1.35rem;font-weight:800;font-family:var(--font-mono);color:var(--success);margin-top:.25rem">&#8377;{{ summary_total_paid }}</div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">{{ status_counts.paid }} paid</div>
+  </div>
+  <div class="card" style="padding:1rem 1.2rem;margin:0">
+    <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.05em;font-weight:700">Pending Due</div>
+    <div style="font-size:1.35rem;font-weight:800;font-family:var(--font-mono);color:{% if summary_total_due > 0 %}var(--danger){% else %}var(--text){% endif %};margin-top:.25rem">&#8377;{{ summary_total_due }}</div>
+    <div class="text-xs text-muted" style="margin-top:.2rem">{{ status_counts.due }} due &bull; {{ status_counts.partial }} partial</div>
+  </div>
+</div>
+
 <div class="card">
+  <!-- Filters & Search -->
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.15rem">
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+      <a href="?status=all{% if search %}&q={{ search|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'all' %}btn-primary{% else %}btn-outline{% endif %}">
+        All ({{ status_counts.all }})
+      </a>
+      <a href="?status=due{% if search %}&q={{ search|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'due' %}btn-primary{% else %}btn-outline{% endif %}">
+        Due ({{ status_counts.due }})
+      </a>
+      <a href="?status=partial{% if search %}&q={{ search|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'partial' %}btn-primary{% else %}btn-outline{% endif %}">
+        Partially Paid ({{ status_counts.partial }})
+      </a>
+      <a href="?status=paid{% if search %}&q={{ search|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'paid' %}btn-primary{% else %}btn-outline{% endif %}">
+        Paid ({{ status_counts.paid }})
+      </a>
+      {% if status_counts.returned > 0 %}
+      <a href="?status=returned{% if search %}&q={{ search|urlencode }}{% endif %}" class="btn btn-sm {% if status_filter == 'returned' %}btn-primary{% else %}btn-outline{% endif %}">
+        Returned ({{ status_counts.returned }})
+      </a>
+      {% endif %}
+    </div>
+
+    <form method="get" style="display:flex;align-items:center;gap:.5rem">
+      {% if status_filter != 'all' %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+      <div class="search-bar" style="min-width:220px;max-width:280px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input name="q" value="{{ search }}" placeholder="Search bill # or customer…" aria-label="Search sales bills">
+      </div>
+      <button type="submit" class="btn btn-outline btn-sm">Search</button>
+      {% if search %}<a href="?status={{ status_filter }}" class="btn btn-ghost btn-sm">Clear</a>{% endif %}
+    </form>
+  </div>
+
   <div class="table-wrap">
     <table>
       <thead>
@@ -25,8 +77,12 @@
           <th>Number</th>
           <th>Date</th>
           <th>Customer</th>
-          <th class="col-num">Net (₹)</th>
-          <th>Status</th>
+          <th>Mode</th>
+          <th class="col-num">Net (&#8377;)</th>
+          <th class="col-num">Paid (&#8377;)</th>
+          <th class="col-num">Due (&#8377;)</th>
+          <th>Payment Status</th>
+          <th style="width:130px"></th>
         </tr>
       </thead>
       <tbody>
@@ -35,19 +91,34 @@
           <td class="td-mono">
             <a href="{% url 'sales_detail' invoice.pk %}">{{ invoice.bill_number }}</a>
           </td>
-          <td>{{ invoice.bill_date }}</td>
-          <td>{{ invoice.customer_snapshot.name }}</td>
-          <td class="td-num">{{ invoice.net_amount }}</td>
+          <td style="white-space:nowrap">{{ invoice.bill_date }}</td>
           <td>
-            {% if invoice.status == 'F' %}
-            <span class="badge badge-green">{{ invoice.get_status_display }}</span>
+            <a href="{% url 'customer_overview' invoice.customer_id %}">{{ invoice.customer_snapshot.name|default:invoice.customer.name }}</a>
+          </td>
+          <td class="text-sm text-muted">{{ invoice.get_payment_mode_display }}</td>
+          <td class="td-num">{{ invoice.net_amount }}</td>
+          <td class="td-num" style="color:var(--success)">{{ invoice.payment.paid_amount }}</td>
+          <td class="td-num" style="font-weight:{% if invoice.payment.outstanding_amount > 0 %}700{% else %}400{% endif %};color:{% if invoice.payment.outstanding_amount > 0 %}var(--danger){% else %}var(--text-s){% endif %}">
+            {{ invoice.payment.outstanding_amount }}
+          </td>
+          <td>
+            <span class="badge {{ invoice.payment.badge_class }}">{{ invoice.payment.status_label }}</span>
+            {% if invoice.payment.is_overdue %}
+            <span class="badge badge-red" style="margin-left:.25rem;background:#fef2f2;color:#991b1b">{{ invoice.payment.days_overdue }}d overdue</span>
+            {% endif %}
+          </td>
+          <td style="white-space:nowrap;text-align:right">
+            {% if invoice.payment.outstanding_amount > 0 and user.can_manage_payments or invoice.payment.outstanding_amount > 0 and user.is_superuser %}
+            <a href="{% url 'sales_record_payment' invoice.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-primary btn-xs">Record Payment</a>
             {% else %}
-            <span class="badge badge-gray">{{ invoice.get_status_display }}</span>
+            <a href="{% url 'sales_detail' invoice.pk %}" class="btn btn-ghost btn-xs">View</a>
             {% endif %}
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="5" style="text-align:center;color:var(--text-s);padding:2.5rem">No sales invoices yet.</td></tr>
+        <tr><td colspan="9" style="text-align:center;color:var(--text-s);padding:2.5rem">
+          {% if search or status_filter != 'all' %}No matching sales bills found.{% else %}No sales invoices yet.{% endif %}
+        </td></tr>
         {% endfor %}
       </tbody>
     </table>

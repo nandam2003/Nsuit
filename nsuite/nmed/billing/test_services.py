@@ -223,10 +223,34 @@ class SalesViewsTests(TestCase):
         response = self.client.get(reverse("sales_create"))
         self.assertEqual(response.context["formset"].total_form_count(), 1)
         self.assertContains(response, 'data-unit-label="Strip"')
+        self.assertContains(response, 'data-pack-display=')
         self.assertContains(response, 'id="sales-lines-table"')
         self.assertContains(response, 'class="entry-code-input"')
         self.assertContains(response, "data-short-code=")
+        self.assertContains(response, 'class="nsb-meta-card"')
+        self.assertContains(response, 'id="nsb-stock-callout"')
+        self.assertContains(response, "Add Medicine / Box")
+        self.assertContains(response, "Generate &amp; Print Bill")
         self.assertNotContains(response, 'class="item-fieldset"')
+
+    def test_bill_number_preview_and_generate_print_redirect(self):
+        self.client.force_login(self.user)
+        first = self.client.get(reverse("sales_create"))
+        self.assertFalse(InvoiceSequence.objects.exists())
+        preview_no = first.context["next_bill_number"]
+        self.assertContains(first, preview_no)
+        self.assertTrue(preview_no.endswith("-0001"))
+
+        response = self.client.post(reverse("sales_create"), {**self.data, "intent": "print"})
+        invoice = SalesInvoice.unscoped_objects.get()
+        self.assertRedirects(response, f"{reverse('sales_detail', args=[invoice.pk])}?print=1")
+        detail = self.client.get(f"{reverse('sales_detail', args=[invoice.pk])}?print=1")
+        self.assertContains(detail, f"Sales bill {invoice.bill_number} generated.")
+        self.assertContains(detail, reverse("sales_print", args=[invoice.pk]))
+        self.assertContains(detail, reverse("sales_pdf", args=[invoice.pk]))
+
+        second = self.client.get(reverse("sales_create"))
+        self.assertTrue(second.context["next_bill_number"].endswith("-0002"))
 
     def test_product_choices_and_batch_product_metadata(self):
         self.client.force_login(self.user)

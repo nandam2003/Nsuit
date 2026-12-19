@@ -11,6 +11,7 @@ urlpatterns = [
     path("returns/<uuid:pk>/print/", views.SalesReturnPrintView.as_view(), name="sales_return_print"),
     path("returns/<uuid:pk>/pdf/", views.SalesReturnPdfView.as_view(), name="sales_return_pdf"),
     path("<uuid:pk>/", views.SalesDetailView.as_view(), name="sales_detail"),
+    path("<uuid:pk>/pay/", views.SalesPaymentCreateView.as_view(), name="sales_record_payment"),
     path("<uuid:invoice_pk>/return/", views.SalesReturnCreateView.as_view(), name="sales_return_create"),
     path("<uuid:pk>/print/", views.SalesPrintView.as_view(), name="sales_print"),
     path("<uuid:pk>/pdf/", views.SalesPdfView.as_view(), name="sales_pdf"),

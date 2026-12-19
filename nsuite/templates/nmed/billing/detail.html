@@ -4,10 +4,26 @@
 {% block content %}
 <div class="page-header">
   <div>
-    <div class="page-header__title">{{ invoice.get_invoice_type_display }} {{ invoice.bill_number }}</div>
-    <div class="page-header__sub">{{ invoice.bill_date }} &mdash; {{ invoice.customer_snapshot.name }}</div>
+    <div style="display:flex;align-items:center;gap:.65rem;flex-wrap:wrap">
+      <div class="page-header__title">{{ invoice.get_invoice_type_display }} {{ invoice.bill_number }}</div>
+      <span class="badge {{ payment_summary.badge_class }}" style="font-size:.78rem;padding:.24rem .72rem">{{ payment_summary.status_label }}</span>
+      {% if payment_summary.is_overdue %}
+      <span class="badge badge-red" style="background:#fef2f2;color:#991b1b">{{ payment_summary.days_overdue }}d overdue</span>
+      {% endif %}
+    </div>
+    <div class="page-header__sub">
+      {{ invoice.bill_date }} &mdash;
+      <a href="{% url 'customer_overview' invoice.customer_id %}">{{ invoice.customer_snapshot.name|default:invoice.customer.name }}</a>
+    </div>
   </div>
   <div class="page-header__actions">
+    {% if payment_summary.outstanding_amount > 0 and user.can_manage_payments or payment_summary.outstanding_amount > 0 and user.is_superuser %}
+    <a href="{% url 'sales_record_payment' invoice.pk %}" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+      Record Payment
+    </a>
+    {% endif %}
+    {% if request.GET.print != "1" %}
     <a href="{% url 'sales_print' invoice.pk %}" class="btn btn-outline" target="_blank">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
       Print
@@ -16,20 +32,46 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
       PDF
     </a>
+    {% endif %}
     {% if user.can_post_invoices or user.is_superuser %}
     <a href="{% url 'sales_return_create' invoice.pk %}" class="btn btn-ghost">Create Return</a>
     {% endif %}
-    <a href="{% url 'sales_list' %}" class="btn btn-ghost">← All Invoices</a>
+    <a href="{% url 'sales_list' %}" class="btn btn-ghost">&larr; All Invoices</a>
   </div>
 </div>
 
+{% if request.GET.print == "1" %}
+<div class="alert alert-success" role="status" style="align-items:center;justify-content:space-between;flex-wrap:wrap">
+  <div style="display:flex;align-items:center;gap:.6rem">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" aria-hidden="true"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+    <span><strong>Sales bill {{ invoice.bill_number }} generated.</strong> Batch stock deducted and customer ledger posted.</span>
+  </div>
+  <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+    <a href="{% url 'sales_print' invoice.pk %}" class="btn btn-primary btn-sm" target="_blank">Print Bill</a>
+    <a href="{% url 'sales_pdf' invoice.pk %}" class="btn btn-outline btn-sm" target="_blank">Download PDF</a>
+  </div>
+</div>
+{% endif %}
+
 <!-- Meta info -->
 <div class="card" style="margin-bottom:1rem">
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.6rem 1.5rem">
-    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Customer</div><div style="font-weight:600;margin-top:.2rem">{{ invoice.customer_snapshot.name }}</div></div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:.6rem 1.5rem">
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Customer</div>
+      <div style="font-weight:600;margin-top:.2rem">
+        <a href="{% url 'customer_overview' invoice.customer_id %}">{{ invoice.customer_snapshot.name|default:invoice.customer.name }}</a>
+      </div>
+    </div>
     <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Date</div><div style="margin-top:.2rem">{{ invoice.bill_date }}</div></div>
     <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Payment mode</div><div style="margin-top:.2rem">{{ invoice.get_payment_mode_display }}</div></div>
     <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Type</div><div style="margin-top:.2rem">{{ invoice.get_invoice_type_display }}</div></div>
+    <div>
+      <div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Payment status</div>
+      <div style="margin-top:.2rem"><span class="badge {{ payment_summary.badge_class }}">{{ payment_summary.status_label }}</span></div>
+    </div>
+    {% if invoice.payment_mode == 'CREDIT' and payment_summary.due_date %}
+    <div><div class="text-xs text-muted" style="text-transform:uppercase;letter-spacing:.04em;font-weight:700">Due date</div><div style="margin-top:.2rem">{{ payment_summary.due_date }}</div></div>
+    {% endif %}
   </div>
 </div>
 
@@ -52,9 +94,9 @@
           <td class="text-sm text-muted">{{ item.mfr_code }}</td>
           <td class="td-mono">{{ item.hsn_code }}</td>
           <td style="font-weight:500">{{ item.product_name }}</td>
-          <td class="text-sm">{{ item.pack_display }}</td>
-          <td class="td-mono">{{ item.batch_number }}</td>
-          <td class="text-sm">{{ item.expiry_date|date:"d/m/Y" }}</td>
+          <td class="text-sm" style="white-space:nowrap">{{ item.pack_display }}</td>
+          <td class="td-mono" style="white-space:nowrap">{{ item.batch_number }}</td>
+          <td class="text-sm" style="white-space:nowrap">{{ item.expiry_date|date:"d/m/Y" }}</td>
           <td class="td-num">{{ item.mrp }}</td>
           <td class="td-num">{{ item.qty }}</td>
           <td class="td-num">{{ item.free_qty }}</td>
@@ -70,25 +112,102 @@
   <div class="text-sm text-muted mt-1">Items: {{ invoice.total_items }} &bull; Units: {{ invoice.total_units }}</div>
 </div>
 
-<!-- Totals -->
-<div class="card" style="max-width:420px">
-  <div class="card__title" style="margin-bottom:1rem">Invoice Summary</div>
-  <table style="font-size:.9rem">
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">Gross</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.gross_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">Discount</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.total_discount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">Taxable</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.taxable_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">CGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.cgst_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">SGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.sgst_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">IGST</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.igst_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">Freight</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.freight_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">Adjustment</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.adjustment_amount }}</td></tr>
-    <tr><td style="padding:.35rem 0;color:var(--text-s)">Round-off</td><td class="td-num" style="font-family:var(--font-mono)">₹{{ invoice.round_off }}</td></tr>
-    <tr style="border-top:2px solid var(--border)">
-      <td style="padding:.6rem 0;font-weight:800;font-size:1.05rem">Net</td>
-      <td class="td-num" style="font-family:var(--font-mono);font-weight:800;font-size:1.05rem">₹{{ invoice.net_amount }}</td>
-    </tr>
-  </table>
-  {% if amount_words %}<div class="text-sm text-muted mt-1 text-mono">{{ amount_words }}</div>{% endif %}
-  {% if invoice.message %}<div class="text-sm mt-1" style="color:var(--text-s)">{{ invoice.message }}</div>{% endif %}
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:1rem;align-items:start">
+  <!-- Totals -->
+  <div class="card" style="margin:0">
+    <div class="card__title" style="margin-bottom:1rem">Invoice Summary</div>
+    <table style="font-size:.9rem">
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">Gross</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.gross_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">Discount</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.total_discount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">Taxable</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.taxable_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">CGST</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.cgst_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">SGST</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.sgst_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">IGST</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.igst_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">Freight</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.freight_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">Adjustment</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.adjustment_amount }}</td></tr>
+      <tr><td style="padding:.35rem 0;color:var(--text-s)">Round-off</td><td class="td-num" style="font-family:var(--font-mono)">&#8377;{{ invoice.round_off }}</td></tr>
+      <tr style="border-top:2px solid var(--border)">
+        <td style="padding:.6rem 0;font-weight:800;font-size:1.05rem">Net</td>
+        <td class="td-num" style="font-family:var(--font-mono);font-weight:800;font-size:1.05rem">&#8377;{{ invoice.net_amount }}</td>
+      </tr>
+      <tr>
+        <td style="padding:.35rem 0;color:var(--text-s)">Paid</td>
+        <td class="td-num" style="font-family:var(--font-mono);color:var(--success);font-weight:600">&#8377;{{ payment_summary.paid_amount }}</td>
+      </tr>
+      {% if payment_summary.returned_amount > 0 %}
+      <tr>
+        <td style="padding:.35rem 0;color:var(--text-s)">Credit Notes (Returns)</td>
+        <td class="td-num" style="font-family:var(--font-mono);color:var(--text-s)">&#8377;{{ payment_summary.returned_amount }}</td>
+      </tr>
+      {% endif %}
+      <tr style="border-top:1px solid var(--border)">
+        <td style="padding:.55rem 0;font-weight:700">Balance Due</td>
+        <td class="td-num" style="font-family:var(--font-mono);font-weight:800;color:{% if payment_summary.outstanding_amount > 0 %}var(--danger){% else %}var(--success){% endif %}">
+          &#8377;{{ payment_summary.outstanding_amount }}
+        </td>
+      </tr>
+    </table>
+    {% if amount_words %}<div class="text-sm text-muted mt-1 text-mono">{{ amount_words }}</div>{% endif %}
+    {% if invoice.message %}<div class="text-sm mt-1" style="color:var(--text-s)">{{ invoice.message }}</div>{% endif %}
+  </div>
+
+  <!-- Payments & Credit Notes -->
+  <div style="display:flex;flex-direction:column;gap:1rem">
+    <div class="card" style="margin:0">
+      <div class="card__header" style="margin-bottom:.85rem;padding-bottom:.7rem">
+        <div class="card__title">Payments &amp; Receipts</div>
+        {% if payment_summary.outstanding_amount > 0 and user.can_manage_payments or payment_summary.outstanding_amount > 0 and user.is_superuser %}
+        <a href="{% url 'sales_record_payment' invoice.pk %}" class="btn btn-primary btn-xs">+ Record Payment</a>
+        {% endif %}
+      </div>
+      {% if invoice.payment_mode != 'CREDIT' %}
+      <div class="text-sm text-muted">Settled in full via <strong>{{ invoice.get_payment_mode_display }}</strong> on {{ invoice.bill_date }}.</div>
+      {% elif payment_allocations %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Receipt #</th><th>Date</th><th>Mode</th><th class="col-num">Amount (&#8377;)</th></tr>
+          </thead>
+          <tbody>
+            {% for alloc in payment_allocations %}
+            <tr>
+              <td class="td-mono">{{ alloc.voucher.voucher_number }}</td>
+              <td>{{ alloc.voucher.voucher_date }}</td>
+              <td class="text-sm">{{ alloc.voucher.get_payment_mode_display }}{% if alloc.voucher.reference_no %} <span class="text-muted">({{ alloc.voucher.reference_no }})</span>{% endif %}</td>
+              <td class="td-num" style="font-weight:600;color:var(--success)">{{ alloc.amount }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="text-sm text-muted">No payments recorded against this bill yet.</div>
+      {% endif %}
+    </div>
+
+    {% if credit_notes %}
+    <div class="card" style="margin:0">
+      <div class="card__header" style="margin-bottom:.85rem;padding-bottom:.7rem">
+        <div class="card__title">Credit Notes (Returns)</div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Credit Note #</th><th>Date</th><th class="col-num">Amount (&#8377;)</th></tr>
+          </thead>
+          <tbody>
+            {% for cn in credit_notes %}
+            <tr>
+              <td class="td-mono"><a href="{% url 'sales_return_detail' cn.pk %}">{{ cn.credit_note_number }}</a></td>
+              <td>{{ cn.credit_note_date }}</td>
+              <td class="td-num">{{ cn.net_amount }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+  </div>
 </div>
 {% endblock %}

@@ -33,7 +33,21 @@ class VoucherCreateView(AccountantRequiredMixin, TenantRequiredMixin, View):
     success_url = reverse_lazy("voucher_list")
 
     def get(self, request):
-        return render(request, self.template_name, {"form": VoucherForm(), "title": "Payment / receipt", "view": self})
+        form = VoucherForm()
+        voucher_type = request.GET.get("type", "").strip()
+        if voucher_type in PaymentVoucher.VoucherType.values:
+            form.initial["voucher_type"] = voucher_type
+        party_id = request.GET.get("party", "").strip()
+        if party_id and form.fields["party"].queryset.filter(pk=party_id).exists():
+            form.initial["party"] = party_id
+        invoice_id = request.GET.get("invoice", "").strip()
+        if invoice_id:
+            inv = form.fields["invoice"].queryset.filter(pk=invoice_id).first()
+            if inv:
+                form.initial.setdefault("voucher_type", PaymentVoucher.VoucherType.RECEIPT)
+                form.initial.setdefault("party", str(inv.customer_id))
+                form.initial["invoice"] = str(inv.pk)
+        return render(request, self.template_name, {"form": form, "title": "Payment / receipt", "view": self})
 
     def post(self, request):
         form = VoucherForm(request.POST)

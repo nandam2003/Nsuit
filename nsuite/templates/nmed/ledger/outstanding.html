@@ -22,7 +22,11 @@
         {% for party, balance in party_balances %}
         <tr>
           <td>
+            {% if party.is_customer %}
+            <a href="{% url 'customer_overview' party.pk %}">{{ party.name }}</a>
+            {% else %}
             {{ party.name }}
+            {% endif %}
             {% if not party.is_active %}<span class="badge badge-gray" style="margin-left:.4rem">Inactive</span>{% endif %}
           </td>
           <td class="td-num {% if balance < 0 %}text-danger{% elif balance > 0 %}text-success{% endif %}">{{ balance }}</td>
@@ -74,19 +78,22 @@
   </div>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Days</th><th>Bucket</th><th class="col-num">Outstanding (₹)</th></tr></thead>
+      <thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th>Days</th><th>Bucket</th><th class="col-num">Outstanding (₹)</th><th style="width:120px"></th></tr></thead>
       <tbody>
         {% for invoice, amount, days, bucket in ageing %}
         <tr>
-          <td class="td-mono">{{ invoice.bill_number }}</td>
-          <td>{{ invoice.customer_snapshot.name }}</td>
+          <td class="td-mono"><a href="{% url 'sales_detail' invoice.pk %}">{{ invoice.bill_number }}</a></td>
+          <td><a href="{% url 'customer_overview' invoice.customer_id %}">{{ invoice.customer_snapshot.name|default:invoice.customer.name }}</a></td>
           <td>{{ invoice.bill_date }}</td>
           <td class="text-mono">{{ days }}</td>
           <td><span class="badge {% if days > 90 %}badge-red{% elif days > 60 %}badge-yellow{% else %}badge-blue{% endif %}">{{ bucket }}</span></td>
           <td class="td-num text-warning" style="font-weight:600">{{ amount }}</td>
+          <td style="text-align:right;white-space:nowrap">
+            <a href="{% url 'sales_record_payment' invoice.pk %}?next={{ request.get_full_path|urlencode }}" class="btn btn-primary btn-xs">Record Payment</a>
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="6" style="text-align:center;color:var(--text-s);padding:2rem">No outstanding credit invoices.</td></tr>
+        <tr><td colspan="7" style="text-align:center;color:var(--text-s);padding:2rem">No outstanding credit invoices.</td></tr>
         {% endfor %}
       </tbody>
     </table>

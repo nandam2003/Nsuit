@@ -11,6 +11,7 @@ from nsuite_core.context import get_current_tenant_id
 from nmed.catalog.models import Product
 from nmed.catalog.widgets import ProductSelect
 from nmed.inventory.models import Batch
+from nmed.ledger.models import PaymentVoucher
 from nmed.parties.models import Party
 
 from .models import SalesInvoice, SalesItem
@@ -194,3 +195,65 @@ class SalesReturnLineForm(forms.Form):
 SalesReturnLineFormSet = formset_factory(
     SalesReturnLineForm, extra=2, min_num=1, validate_min=True, max_num=100, validate_max=True
 )
+
+
+class SalesPaymentForm(forms.Form):
+    submission_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid4)
+    voucher_date = forms.DateField(
+        initial=timezone.localdate,
+        widget=forms.DateInput(attrs={"type": "date"}),
+        label="Payment Date",
+    )
+    amount = forms.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        label="Amount Received (₹)",
+    )
+    payment_mode = forms.ChoiceField(
+        choices=PaymentVoucher.PaymentMode.choices,
+        initial=PaymentVoucher.PaymentMode.CASH,
+        label="Payment Mode",
+    )
+    reference_no = forms.CharField(
+        max_length=50,
+        required=False,
+        label="Reference No.",
+        widget=forms.TextInput(attrs={"placeholder": "Cheque / UTR / UPI ref (optional)"}),
+    )
+    bank_name = forms.CharField(
+        max_length=100,
+        required=False,
+        label="Bank Name",
+        widget=forms.TextInput(attrs={"placeholder": "Optional"}),
+    )
+    narration = forms.CharField(
+        max_length=255,
+        required=False,
+        label="Notes",
+        widget=forms.TextInput(attrs={"placeholder": "Optional remark"}),
+    )
+
+    def __init__(self, *args, invoice=None, outstanding=None, **kwargs):
+        self.invoice = invoice
+        self.outstanding = outstanding
+        super().__init__(*args, **kwargs)
+        if invoice is not None and not self.is_bound:
+            today = timezone.localdate()
+            self.initial.setdefault("voucher_date", max(today, invoice.bill_date))
+            if outstanding is not None and outstanding > 0:
+                self.initial.setdefault("amount", outstanding)
+
+    def clean_voucher_date(self):
+        voucher_date = self.cleaned_data["voucher_date"]
+        if self.invoice is not None and voucher_date < self.invoice.bill_date:
+            raise forms.ValidationError("Payment date cannot be earlier than the bill date.")
+        return voucher_date
+
+    def clean_amount(self):
+        amount = self.cleaned_data["amount"]
+        if self.outstanding is not None and amount > self.outstanding:
+            raise forms.ValidationError(
+                f"Amount cannot exceed the pending balance of ₹{self.outstanding:.2f}."
+            )
+        return amount
