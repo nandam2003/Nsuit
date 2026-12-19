@@ -1,15 +1,31 @@
 """nsuite_core views – Dashboard and core pages."""
 from datetime import timedelta
 
+from django.contrib import messages
+from django.contrib.auth import login as auth_login
+from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import SuspiciousOperation
+from django.db import IntegrityError, transaction
 from django.http import QueryDict
+from django.shortcuts import redirect
+from django.urls import reverse_lazy
 from django.utils import timezone
-from django.views.generic import TemplateView
+from django.views.generic import FormView, TemplateView
 from nmed.inventory.alerts import expiry_counts
 from nmed.inventory.models import Batch
 from nmed.reports.pnl_service import expenses_for_range, pnl_for_range
 from nmed.reports.views import _pnl_range
+from nmed.tenants.models import Tenant
+
+from .forms import (
+    EmailOrUsernameAuthenticationForm,
+    NMedPasswordResetForm,
+    NMedSetPasswordForm,
+    SignupForm,
+    generate_unique_username,
+)
+from .models import User
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
@@ -46,6 +62,79 @@ class DashboardView(LoginRequiredMixin, TemplateView):
             ctx["pnl_summary"] = pnl_for_range(tenant.pk, start, end)
             ctx["expense_summary"] = expenses_for_range(tenant.pk, start, end)
         return ctx
+
+
+class NMedLoginView(auth_views.LoginView):
+    template_name = "core/login.html"
+    authentication_form = EmailOrUsernameAuthenticationForm
+    redirect_authenticated_user = True
+
+
+class SignupView(FormView):
+    """Self-service account and agency sign-up (1 user = 1 agency for Phase 1)."""
+
+    template_name = "core/signup.html"
+    form_class = SignupForm
+    success_url = reverse_lazy("dashboard")
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            return redirect("dashboard")
+        return super().dispatch(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        full_name = form.cleaned_data["full_name"]
+        first_name, _, last_name = full_name.partition(" ")
+        email = form.cleaned_data["email"]
+        organization_name = form.cleaned_data["organization_name"]
+        password = form.cleaned_data["password1"]
+
+        try:
+            with transaction.atomic():
+                tenant = Tenant.objects.create(name=organization_name)
+                user = User.objects.create_user(
+                    username=generate_unique_username(email),
+                    email=email,
+                    password=password,
+                    first_name=first_name,
+                    last_name=last_name,
+                    tenant=tenant,
+                    role=User.Role.ADMIN,
+                    is_staff=False,
+                    is_superuser=False,
+                )
+        except IntegrityError:
+            form.add_error("email", "An account with this email already exists. Try signing in instead.")
+            return self.form_invalid(form)
+
+        auth_login(self.request, user, backend="nsuite_core.auth_backends.EmailOrUsernameBackend")
+        messages.success(
+            self.request,
+            f"Welcome to NMed! Your organization “{tenant.name}” has been created.",
+        )
+        return super().form_valid(form)
+
+
+class NMedPasswordResetView(auth_views.PasswordResetView):
+    template_name = "core/password_reset.html"
+    form_class = NMedPasswordResetForm
+    email_template_name = "core/emails/password_reset_email.txt"
+    subject_template_name = "core/emails/password_reset_subject.txt"
+    success_url = reverse_lazy("password_reset_done")
+
+
+class NMedPasswordResetDoneView(auth_views.PasswordResetDoneView):
+    template_name = "core/password_reset_done.html"
+
+
+class NMedPasswordResetConfirmView(auth_views.PasswordResetConfirmView):
+    template_name = "core/password_reset_confirm.html"
+    form_class = NMedSetPasswordForm
+    success_url = reverse_lazy("password_reset_complete")
+
+
+class NMedPasswordResetCompleteView(auth_views.PasswordResetCompleteView):
+    template_name = "core/password_reset_complete.html"
 
 
 class ServiceWorkerView(TemplateView):
