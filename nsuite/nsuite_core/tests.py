@@ -126,3 +126,66 @@ class UtilitiesAndSettingsTests(SimpleTestCase):
             "django.contrib.staticfiles.storage.StaticFilesStorage",
         )
         self.assertFalse(hasattr(settings, "STATICFILES_STORAGE"))
+
+    def test_healthz_returns_ok_without_login_and_no_store(self):
+        response = self.client.get(reverse("healthz"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_production_settings_trust_render_hostname_and_proxy(self):
+        import os
+        from importlib import import_module, reload
+        from unittest.mock import patch
+
+        prod = import_module("config.settings.production")
+        try:
+            with patch.dict(os.environ, {"RENDER_EXTERNAL_HOSTNAME": "nmed-demo.onrender.com"}):
+                prod = reload(prod)
+                self.assertEqual(prod.SECURE_PROXY_SSL_HEADER, ("HTTP_X_FORWARDED_PROTO", "https"))
+                self.assertIn(r"^healthz/$", prod.SECURE_REDIRECT_EXEMPT)
+                self.assertIn("nmed-demo.onrender.com", prod.ALLOWED_HOSTS)
+                self.assertIn("https://nmed-demo.onrender.com", prod.CSRF_TRUSTED_ORIGINS)
+        finally:
+            reload(prod)
+
+    def test_neon_pooled_database_url_disables_prepared_statements_and_persistent_conns(self):
+        import os
+        from importlib import import_module, reload
+        from unittest.mock import patch
+
+        base = import_module("config.settings.base")
+        try:
+            with (
+                patch("pathlib.Path.exists", return_value=False),
+                patch.dict(
+                    os.environ,
+                    {
+                        "SECRET_KEY": "test-key",
+                        "DATABASE_URL": "postgresql://u:p@ep-abc-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+                    },
+                    clear=False,
+                ),
+            ):
+                base = reload(base)
+                db = base.DATABASES["default"]
+                self.assertEqual(db["CONN_MAX_AGE"], 0)
+                self.assertIsNone(db["OPTIONS"]["prepare_threshold"])
+                self.assertTrue(db["DISABLE_SERVER_SIDE_CURSORS"])
+            with (
+                patch("pathlib.Path.exists", return_value=False),
+                patch.dict(
+                    os.environ,
+                    {
+                        "SECRET_KEY": "test-key",
+                        "DATABASE_URL": "postgresql://u:p@ep-abc.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+                    },
+                    clear=False,
+                ),
+            ):
+                base = reload(base)
+                db = base.DATABASES["default"]
+                self.assertEqual(db["CONN_MAX_AGE"], 300)
+                self.assertNotIn("prepare_threshold", db["OPTIONS"])
+        finally:
+            reload(base)
