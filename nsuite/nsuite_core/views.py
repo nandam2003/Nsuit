@@ -7,7 +7,7 @@ from django.contrib.auth import views as auth_views
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import SuspiciousOperation
 from django.db import IntegrityError, transaction
-from django.http import QueryDict
+from django.http import JsonResponse, QueryDict
 from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.utils import timezone
@@ -150,3 +150,10 @@ class ServiceWorkerView(TemplateView):
         response = super().get(request, *args, **kwargs)
         response["Cache-Control"] = "no-cache"
         return response
+
+
+def healthz(request):
+    """Lightweight liveness check (avoids DB queries so serverless Postgres can scale to zero)."""
+    response = JsonResponse({"status": "ok"})
+    response["Cache-Control"] = "no-store"
+    return response

@@ -28,7 +28,14 @@ else:
 # Security
 # ---------------------------------------------------------------------------
 SECRET_KEY = config("SECRET_KEY")
-ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="localhost").split(",")
+ALLOWED_HOSTS = [
+    host.strip() for host in config("ALLOWED_HOSTS", default="localhost").split(",") if host.strip()
+]
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in config("CSRF_TRUSTED_ORIGINS", default="").split(",")
+    if origin.strip()
+]
 
 # ---------------------------------------------------------------------------
 # Application definition
@@ -114,20 +121,25 @@ ASGI_APPLICATION = "config.asgi.application"
 DATABASE_URL = config("DATABASE_URL", default="")
 if DATABASE_URL:
     _parsed_db = urlparse(DATABASE_URL)
+    _db_host = _parsed_db.hostname or ""
+    _is_neon_pooled = "-pooler" in _db_host
     _db_options = {
         "connect_timeout": 10,
         **{k: v[0] for k, v in parse_qs(_parsed_db.query).items() if v},
     }
     _db_options.setdefault("sslmode", "require")
+    if _is_neon_pooled:
+        # Disable psycopg3 server-side prepared statements for PgBouncer transaction pooling.
+        _db_options.setdefault("prepare_threshold", None)
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
             "NAME": unquote(_parsed_db.path.lstrip("/")),
             "USER": unquote(_parsed_db.username or ""),
             "PASSWORD": unquote(_parsed_db.password or ""),
-            "HOST": _parsed_db.hostname or "",
+            "HOST": _db_host,
             "PORT": str(_parsed_db.port or 5432),
-            "CONN_MAX_AGE": 300,
+            "CONN_MAX_AGE": 0 if _is_neon_pooled else 300,
             "CONN_HEALTH_CHECKS": True,
             "DISABLE_SERVER_SIDE_CURSORS": True,
             "OPTIONS": _db_options,
