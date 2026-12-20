@@ -149,20 +149,43 @@ class UtilitiesAndSettingsTests(SimpleTestCase):
         finally:
             reload(prod)
 
-    def test_database_url_pooler_vs_direct_config(self):
-        from config.settings.base import _database_config_from_url
+    def test_neon_pooled_database_url_disables_prepared_statements_and_persistent_conns(self):
+        import os
+        from importlib import import_module, reload
+        from unittest.mock import patch
 
-        pooled = _database_config_from_url(
-            "postgresql://user:pass@ep-cool-name-123-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
-        )
-        self.assertEqual(pooled["CONN_MAX_AGE"], 0)
-        self.assertIsNone(pooled["OPTIONS"]["prepare_threshold"])
-        self.assertEqual(pooled["OPTIONS"]["sslmode"], "require")
-        self.assertTrue(pooled["DISABLE_SERVER_SIDE_CURSORS"])
-
-        direct = _database_config_from_url(
-            "postgresql://user:pass@ep-cool-name-123.ap-southeast-1.aws.neon.tech/neondb"
-        )
-        self.assertEqual(direct["CONN_MAX_AGE"], 300)
-        self.assertNotIn("prepare_threshold", direct["OPTIONS"])
-        self.assertEqual(direct["OPTIONS"]["sslmode"], "require")
+        base = import_module("config.settings.base")
+        try:
+            with (
+                patch("pathlib.Path.exists", return_value=False),
+                patch.dict(
+                    os.environ,
+                    {
+                        "SECRET_KEY": "test-key",
+                        "DATABASE_URL": "postgresql://u:p@ep-abc-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+                    },
+                    clear=False,
+                ),
+            ):
+                base = reload(base)
+                db = base.DATABASES["default"]
+                self.assertEqual(db["CONN_MAX_AGE"], 0)
+                self.assertIsNone(db["OPTIONS"]["prepare_threshold"])
+                self.assertTrue(db["DISABLE_SERVER_SIDE_CURSORS"])
+            with (
+                patch("pathlib.Path.exists", return_value=False),
+                patch.dict(
+                    os.environ,
+                    {
+                        "SECRET_KEY": "test-key",
+                        "DATABASE_URL": "postgresql://u:p@ep-abc.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+                    },
+                    clear=False,
+                ),
+            ):
+                base = reload(base)
+                db = base.DATABASES["default"]
+                self.assertEqual(db["CONN_MAX_AGE"], 300)
+                self.assertNotIn("prepare_threshold", db["OPTIONS"])
+        finally:
+            reload(base)

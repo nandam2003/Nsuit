@@ -3,8 +3,11 @@ set -eu
 
 if [ "${RUN_MIGRATIONS:-1}" = "1" ]; then
     echo "Running database migrations..."
-    # Prefer direct/unpooled connection for schema migrations when provided.
-    DATABASE_URL="${DATABASE_URL_UNPOOLED:-${DATABASE_URL:-}}" python manage.py migrate --noinput
+    if [ -n "${DATABASE_URL_UNPOOLED:-}" ]; then
+        DATABASE_URL="${DATABASE_URL_UNPOOLED}" python manage.py migrate --noinput
+    else
+        python manage.py migrate --noinput
+    fi
 fi
 
 exec gunicorn config.wsgi:application \

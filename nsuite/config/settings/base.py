@@ -118,35 +118,33 @@ ASGI_APPLICATION = "config.asgi.application"
 # ---------------------------------------------------------------------------
 # Database – PostgreSQL (DATABASE_URL for Neon; falls back to DB_* settings)
 # ---------------------------------------------------------------------------
-def _database_config_from_url(database_url: str) -> dict:
-    parsed = urlparse(database_url)
-    host = parsed.hostname or ""
-    is_pooler = "-pooler." in host or host.endswith("-pooler")
-    options = {
-        "connect_timeout": 10,
-        **{k: v[0] for k, v in parse_qs(parsed.query).items() if v},
-    }
-    options.setdefault("sslmode", "require")
-    if is_pooler:
-        # Disable psycopg3 automatic prepared statements for PgBouncer transaction mode.
-        options["prepare_threshold"] = None
-    return {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": unquote(parsed.path.lstrip("/")),
-        "USER": unquote(parsed.username or ""),
-        "PASSWORD": unquote(parsed.password or ""),
-        "HOST": host,
-        "PORT": str(parsed.port or 5432),
-        "CONN_MAX_AGE": 0 if is_pooler else 300,
-        "CONN_HEALTH_CHECKS": True,
-        "DISABLE_SERVER_SIDE_CURSORS": True,
-        "OPTIONS": options,
-    }
-
-
 DATABASE_URL = config("DATABASE_URL", default="")
 if DATABASE_URL:
-    DATABASES = {"default": _database_config_from_url(DATABASE_URL)}
+    _parsed_db = urlparse(DATABASE_URL)
+    _db_host = _parsed_db.hostname or ""
+    _is_neon_pooled = "-pooler" in _db_host
+    _db_options = {
+        "connect_timeout": 10,
+        **{k: v[0] for k, v in parse_qs(_parsed_db.query).items() if v},
+    }
+    _db_options.setdefault("sslmode", "require")
+    if _is_neon_pooled:
+        # Disable psycopg3 server-side prepared statements for PgBouncer transaction pooling.
+        _db_options.setdefault("prepare_threshold", None)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": unquote(_parsed_db.path.lstrip("/")),
+            "USER": unquote(_parsed_db.username or ""),
+            "PASSWORD": unquote(_parsed_db.password or ""),
+            "HOST": _db_host,
+            "PORT": str(_parsed_db.port or 5432),
+            "CONN_MAX_AGE": 0 if _is_neon_pooled else 300,
+            "CONN_HEALTH_CHECKS": True,
+            "DISABLE_SERVER_SIDE_CURSORS": True,
+            "OPTIONS": _db_options,
+        }
+    }
 else:
     DATABASES = {
         "default": {
