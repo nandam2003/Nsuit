@@ -1,0 +1,66 @@
+services:
+  - type: web
+    name: nmed
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz/
+    autoDeploy: true
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: WEB_CONCURRENCY
+        value: "2"
+      - key: RUN_MIGRATIONS
+        value: "1"
+      # Optional — uncomment when adding a custom domain:
+      # - key: ALLOWED_HOSTS
+      #   value: app.example.com
+      # - key: CSRF_TRUSTED_ORIGINS
+      #   value: https://app.example.com
+      # Optional — uncomment for SMTP password reset emails:
+      # - key: EMAIL_HOST
+      #   sync: false
+      # - key: EMAIL_PORT
+      #   value: "587"
+      # - key: EMAIL_HOST_USER
+      #   sync: false
+      # - key: EMAIL_HOST_PASSWORD
+      #   sync: false
+      # - key: EMAIL_USE_TLS
+      #   value: "true"
+      # - key: DEFAULT_FROM_EMAIL
+      #   value: "NMed <no-reply@example.com>"
+      # Optional — uncomment for Sentry error tracking:
+      # - key: SENTRY_DSN
+      #   sync: false
+
+# Optional background worker for django-q2 scheduled expiry scans (paid Render plan):
+# - type: worker
+#   name: nmed-worker
+#   runtime: docker
+#   plan: starter
+#   dockerfilePath: ./Dockerfile
+#   dockerCommand: python manage.py qcluster
+#   envVars:
+#     - key: DJANGO_SETTINGS_MODULE
+#       value: config.settings.production
+#     - key: SECRET_KEY
+#       fromService:
+#         type: web
+#         name: nmed
+#         envVarKey: SECRET_KEY
+#     - key: DATABASE_URL
+#       fromService:
+#         type: web
+#         name: nmed
+#         envVarKey: DATABASE_URL
+#     - key: RUN_MIGRATIONS
+#       value: "0"

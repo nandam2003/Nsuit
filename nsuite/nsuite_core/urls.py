@@ -21,5 +21,6 @@ urlpatterns = [
         views.NMedPasswordResetCompleteView.as_view(),
         name="password_reset_complete",
     ),
+    path("healthz/", views.healthz, name="healthz"),
     path("service-worker.js", views.ServiceWorkerView.as_view(), name="service_worker"),
 ]
