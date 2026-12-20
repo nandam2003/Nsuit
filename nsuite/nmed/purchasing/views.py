@@ -25,9 +25,10 @@ class PurchaseListView(TenantRequiredMixin, ListView):
     model = PurchaseInvoice
     template_name = "nmed/purchasing/list.html"
     context_object_name = "invoices"
+    paginate_by = 50
 
     def get_queryset(self):
-        return super().get_queryset().select_related("supplier").order_by("-bill_date", "-created_at")
+        return super().get_queryset().select_related("supplier").order_by("-bill_date", "-created_at", "-pk")
 
 
 class PurchaseDetailView(TenantRequiredMixin, DetailView):
@@ -36,7 +37,7 @@ class PurchaseDetailView(TenantRequiredMixin, DetailView):
     context_object_name = "invoice"
 
     def get_queryset(self):
-        return super().get_queryset().select_related("supplier")
+        return super().get_queryset().select_related("supplier").prefetch_related("items")
 
 
 class PurchaseCreateView(BillingRequiredMixin, TenantRequiredMixin, View):
@@ -85,7 +86,7 @@ class PurchaseReturnListView(TenantRequiredMixin, ListView):
 
     def get_queryset(self):
         return super().get_queryset().select_related("original_invoice", "supplier").order_by(
-            "-debit_note_date", "-created_at"
+            "-debit_note_date", "-created_at", "-pk"
         )
 
 
@@ -95,7 +96,11 @@ class PurchaseReturnDetailView(TenantRequiredMixin, DetailView):
     context_object_name = "debit_note"
 
     def get_queryset(self):
-        return super().get_queryset().select_related("original_invoice", "supplier")
+        return (
+            super().get_queryset()
+            .select_related("original_invoice", "supplier")
+            .prefetch_related("items")
+        )
 
 
 class PurchaseReturnPrintView(PurchaseReturnDetailView):

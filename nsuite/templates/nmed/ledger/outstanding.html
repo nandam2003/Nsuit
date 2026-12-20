@@ -44,7 +44,7 @@
   <div class="card__header">
     <div>
       <div class="card__title">Supplier Bill Ageing</div>
-      <div class="card__subtitle">Unallocated payments reduce supplier balances but not individual purchase bill balances.</div>
+      <div class="card__subtitle">Unallocated payments and unlinked expiry debit notes reduce supplier balances but not individual purchase bill balances.</div>
     </div>
   </div>
   <div class="table-wrap">
@@ -66,6 +66,29 @@
       </tbody>
     </table>
   </div>
+  {% if unlinked_purchase_returns %}
+  <div style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.5rem">
+      <div class="card__subtitle" style="font-weight:600;color:var(--text-p)">Unlinked Expiry Debit Notes</div>
+      <div class="text-mono text-sm text-success" style="font-weight:600">Total credit: ₹{{ unlinked_purchase_return_total }}</div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Debit Note</th><th>Supplier</th><th>Date</th><th class="col-num">Amount (₹)</th></tr></thead>
+        <tbody>
+          {% for note in unlinked_purchase_returns %}
+          <tr>
+            <td class="td-mono"><a href="{% url 'purchase_return_detail' note.pk %}">{{ note.debit_note_number }}</a></td>
+            <td>{{ note.supplier_snapshot.name|default:note.supplier.name }}</td>
+            <td>{{ note.debit_note_date }}</td>
+            <td class="td-num text-success">{{ note.net_amount }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 <!-- Invoice ageing -->

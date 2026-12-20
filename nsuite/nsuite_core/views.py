@@ -26,6 +26,7 @@ from .forms import (
     generate_unique_username,
 )
 from .models import User
+from .throttles import RateLimitMixin
 
 
 class DashboardView(LoginRequiredMixin, TemplateView):
@@ -64,18 +65,20 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         return ctx
 
 
-class NMedLoginView(auth_views.LoginView):
+class NMedLoginView(RateLimitMixin, auth_views.LoginView):
     template_name = "core/login.html"
     authentication_form = EmailOrUsernameAuthenticationForm
     redirect_authenticated_user = True
+    rate_limit_scope = "login"
 
 
-class SignupView(FormView):
+class SignupView(RateLimitMixin, FormView):
     """Self-service account and agency sign-up (1 user = 1 agency for Phase 1)."""
 
     template_name = "core/signup.html"
     form_class = SignupForm
     success_url = reverse_lazy("dashboard")
+    rate_limit_scope = "signup"
 
     def dispatch(self, request, *args, **kwargs):
         if request.user.is_authenticated:
@@ -115,22 +118,24 @@ class SignupView(FormView):
         return super().form_valid(form)
 
 
-class NMedPasswordResetView(auth_views.PasswordResetView):
+class NMedPasswordResetView(RateLimitMixin, auth_views.PasswordResetView):
     template_name = "core/password_reset.html"
     form_class = NMedPasswordResetForm
     email_template_name = "core/emails/password_reset_email.txt"
     subject_template_name = "core/emails/password_reset_subject.txt"
     success_url = reverse_lazy("password_reset_done")
+    rate_limit_scope = "password_reset"
 
 
 class NMedPasswordResetDoneView(auth_views.PasswordResetDoneView):
     template_name = "core/password_reset_done.html"
 
 
-class NMedPasswordResetConfirmView(auth_views.PasswordResetConfirmView):
+class NMedPasswordResetConfirmView(RateLimitMixin, auth_views.PasswordResetConfirmView):
     template_name = "core/password_reset_confirm.html"
     form_class = NMedSetPasswordForm
     success_url = reverse_lazy("password_reset_complete")
+    rate_limit_scope = "password_reset_confirm"
 
 
 class NMedPasswordResetCompleteView(auth_views.PasswordResetCompleteView):

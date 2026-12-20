@@ -12,3 +12,5 @@ htmlcov/
 *.sqlite3
 nsuite/media/
 nsuite/staticfiles/
+.neon
+node_modules/

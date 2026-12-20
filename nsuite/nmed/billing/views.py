@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
 from django.db.models import Q, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -42,11 +43,12 @@ class SalesListView(TenantRequiredMixin, ListView):
     model = SalesInvoice
     template_name = "nmed/billing/list.html"
     context_object_name = "invoices"
+    page_size = 50
 
     def get_queryset(self):
         queryset = annotate_sales_invoices(
             super().get_queryset().select_related("customer")
-        ).order_by("-bill_date", "-created_at")
+        ).order_by("-bill_date", "-created_at", "-pk")
         search = self.request.GET.get("q", "").strip()
         if search:
             queryset = queryset.filter(
@@ -88,8 +90,13 @@ class SalesListView(TenantRequiredMixin, ListView):
             ):
                 filtered.append(invoice)
 
+        paginator = Paginator(filtered, self.page_size)
+        page_obj = paginator.get_page(self.request.GET.get("page"))
         context.update(
-            invoices=filtered,
+            invoices=page_obj.object_list,
+            paginator=paginator,
+            page_obj=page_obj,
+            is_paginated=page_obj.has_other_pages(),
             status_filter=status_filter,
             search=self.request.GET.get("q", "").strip(),
             summary_total_billed=total_billed,
@@ -106,7 +113,9 @@ class SalesDetailView(TenantRequiredMixin, DetailView):
     context_object_name = "invoice"
 
     def get_queryset(self):
-        return annotate_sales_invoices(super().get_queryset().select_related("customer"))
+        return annotate_sales_invoices(
+            super().get_queryset().select_related("customer").prefetch_related("items")
+        )
 
     def get_context_data(self, **kwargs):
         payment_summary = attach_payment_summary(self.object)
@@ -135,7 +144,7 @@ class SalesPrintView(TenantRequiredMixin, DetailView):
     context_object_name = "invoice"
 
     def get_queryset(self):
-        return super().get_queryset().filter(status=SalesInvoice.Status.FINAL)
+        return super().get_queryset().filter(status=SalesInvoice.Status.FINAL).prefetch_related("items")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -271,12 +280,19 @@ class SalesPreviewView(BillingRequiredMixin, TenantRequiredMixin, View):
         balance = customer_current_balance(customer)
         projected = balance + totals.net if form.cleaned_data["payment_mode"] == SalesInvoice.PaymentMode.CREDIT else balance
         limit_exceeded = customer.credit_limit > 0 and projected > customer.credit_limit
+        credit_limit_blocked = bool(
+            limit_exceeded
+            and tenant.enforce_credit_limit
+            and form.cleaned_data["payment_mode"] == SalesInvoice.PaymentMode.CREDIT
+        )
         return JsonResponse({
             "gross": f"{totals.gross:.2f}", "discount": f"{totals.line_discount + totals.bill_discount:.2f}",
             "taxable": f"{totals.taxable:.2f}", "cgst": f"{totals.cgst:.2f}", "sgst": f"{totals.sgst:.2f}",
             "igst": f"{totals.igst:.2f}", "round_off": f"{totals.round_off:.2f}", "net": f"{totals.net:.2f}",
             "current_balance": f"{balance:.2f}", "projected_balance": f"{projected:.2f}",
-            "credit_limit": f"{customer.credit_limit:.2f}", "credit_limit_exceeded": limit_exceeded,
+            "credit_limit": f"{customer.credit_limit:.2f}",
+            "credit_limit_exceeded": limit_exceeded,
+            "credit_limit_blocked": credit_limit_blocked,
         })
 
 
@@ -295,7 +311,7 @@ class SalesReturnDetailView(TenantRequiredMixin, DetailView):
     context_object_name = "credit_note"
 
     def get_queryset(self):
-        return super().get_queryset().select_related("original_invoice")
+        return super().get_queryset().select_related("original_invoice").prefetch_related("items")
 
 
 class SalesReturnPrintView(SalesReturnDetailView):

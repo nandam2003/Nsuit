@@ -4,6 +4,7 @@ from uuid import UUID
 
 from django.contrib import messages
 from django.core.exceptions import SuspiciousOperation, ValidationError
+from django.core.paginator import Paginator
 from django.db.models import (
     Case,
     Count,
@@ -33,6 +34,7 @@ from nmed.purchasing.models import PurchaseInvoice, PurchaseItem
 from .alerts import expiry_counts
 from .forms import BatchSaleRateForm, OpeningStockEntryForm
 from .models import Batch, QuarantinedStock
+from .reorder_service import reorder_suggestions
 from .services import receive_opening_stock, release_quarantined_stock, update_batch_sale_rate
 
 
@@ -425,6 +427,7 @@ class InventoryListView(TenantRequiredMixin, ListView):
     model = Product
     template_name = "nmed/inventory/product_list.html"
     context_object_name = "products"
+    page_size = 50
 
     def get_queryset(self):
         tenant_id = self.request.user.tenant_id
@@ -508,7 +511,12 @@ class InventoryListView(TenantRequiredMixin, ListView):
                 rows.append(row)
 
         grouped_rows = _group_rows(rows)
-        context["stock_rows"] = grouped_rows
+        paginator = Paginator(grouped_rows, self.page_size)
+        page_obj = paginator.get_page(self.request.GET.get("page"))
+        context["stock_rows"] = page_obj.object_list
+        context["paginator"] = paginator
+        context["page_obj"] = page_obj
+        context["is_paginated"] = page_obj.has_other_pages()
         if stock_filter or batch_status:
             matched_ids = [r["product"].pk for r in grouped_rows]
             context["products"] = context["products"].filter(pk__in=matched_ids)
@@ -608,7 +616,9 @@ class OpeningStockView(AdminRequiredMixin, TenantRequiredMixin, FormView):
 class BatchSaleRateView(BillingRequiredMixin, TenantRequiredMixin, FormView):
     form_class = BatchSaleRateForm
     template_name = "core/master_form.html"
-    success_url = reverse_lazy("inventory_list")
+
+    def get_success_url(self):
+        return reverse_lazy("inventory_product", args=[self.batch.product_id])
 
     @cached_property
     def batch(self):
@@ -621,7 +631,9 @@ class BatchSaleRateView(BillingRequiredMixin, TenantRequiredMixin, FormView):
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(
-            title=f"Sale rate: {self.batch.product.name} / {self.batch.batch_number}", **kwargs
+            title=f"Sale rate: {self.batch.product.name} / {self.batch.batch_number}",
+            return_url=self.get_success_url(),
+            **kwargs,
         )
 
     def form_valid(self, form):
@@ -667,3 +679,33 @@ class ExpiryReturnChoicesView(BillingRequiredMixin, TenantRequiredMixin, View):
             batch=batch, invoice__tenant_id=request.user.tenant_id, invoice__status=PurchaseInvoice.Status.FINAL
         ).select_related("invoice", "invoice__supplier").order_by("-invoice__bill_date")
         return render(request, "nmed/inventory/expiry_return_choices.html", {"batch": batch, "items": items})
+
+
+class ReorderSuggestionsView(TenantRequiredMixin, View):
+    template_name = "nmed/inventory/reorder.html"
+    lookback_options = (15, 30, 60, 90)
+    cover_options = (15, 30, 45, 60, 90)
+
+    def get(self, request):
+        raw_days = request.GET.get("days", "30").strip()
+        raw_cover = request.GET.get("cover", "30").strip()
+        if raw_days not in {str(d) for d in self.lookback_options}:
+            raise SuspiciousOperation("Unknown lookback window.")
+        if raw_cover not in {str(c) for c in self.cover_options}:
+            raise SuspiciousOperation("Unknown stock cover window.")
+        lookback_days = int(raw_days)
+        cover_days = int(raw_cover)
+        suggestions = reorder_suggestions(
+            request.user.tenant_id,
+            lookback_days=lookback_days,
+            cover_days=cover_days,
+        )
+        return render(request, self.template_name, {
+            "suggestions": suggestions,
+            "lookback_days": lookback_days,
+            "cover_days": cover_days,
+            "lookback_options": self.lookback_options,
+            "cover_options": self.cover_options,
+            "critical_count": sum(1 for row in suggestions if row.urgency == "CRITICAL"),
+            "total_suggested_units": sum(row.suggested_qty for row in suggestions),
+        })

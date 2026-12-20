@@ -24,10 +24,10 @@ def expiry_counts(tenant, today: date | None = None) -> ExpiryCounts:
     if str(tenant.pk) != str(get_current_tenant_id()):
         raise ValidationError("Agency does not match the current tenant context.")
     today = today or timezone.localdate()
-    batches = Batch.objects.filter(current_qty__gt=0)
+    batches = Batch.objects.filter(current_qty__gt=0, quarantine=False)
     critical = today + timedelta(days=tenant.critical_expiry_days)
     short = today + timedelta(days=tenant.short_expiry_days)
-    low = Product.objects.filter(is_active=True, min_stock_level__gt=0).annotate(
+    low = Product.objects.filter(is_active=True, is_composite=False, min_stock_level__gt=0).annotate(
         sellable_qty=Coalesce(
             Sum(
                 "batches__current_qty",

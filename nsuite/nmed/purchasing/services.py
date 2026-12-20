@@ -6,9 +6,10 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
 from nsuite_core.snapshots import agency_snapshot, party_snapshot
-from nsuite_core.utils.dates import financial_year_for, fy_end, fy_start
+from nsuite_core.utils.dates import financial_year_for, fy_end, fy_start, validate_bill_date
 from nsuite_core.utils.money import round2, round4
 
 from nmed.billing.tax_service import calculate_purchase_line, round_invoice_total
@@ -56,6 +57,11 @@ def receive_purchase(
         raise RuntimeError("Tenant context is not set.")
     if not isinstance(bill_date, date) or not isinstance(supplier_invoice_date, date):
         raise ValidationError("Purchase and supplier invoice dates are required.")
+    today = timezone.localdate()
+    try:
+        validate_bill_date(bill_date, today=today, label="Bill date")
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
     if not supplier_invoice_no or not supplier_invoice_no.strip() or len(supplier_invoice_no) > 50:
         raise ValidationError("A supplier invoice number of at most 50 characters is required.")
     if invoice_type not in PurchaseInvoice.InvoiceType.values:
@@ -80,7 +86,7 @@ def receive_purchase(
     supplier_year = financial_year_for(supplier_invoice_date)
     if PurchaseInvoice.objects.filter(
         supplier=supplier,
-        supplier_invoice_no=supplier_invoice_no.strip(),
+        supplier_invoice_no__iexact=supplier_invoice_no.strip(),
         supplier_invoice_date__gte=fy_start(supplier_year),
         supplier_invoice_date__lte=fy_end(supplier_year),
     ).exclude(status=PurchaseInvoice.Status.CANCELLED).exists():

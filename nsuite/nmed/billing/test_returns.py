@@ -97,6 +97,70 @@ class SalesReturnTests(TestCase):
             )
         self.assertEqual(PartyLedgerEntry.objects.count(), 2)
 
+    def test_partial_returns_of_multi_component_kit_restore_exact_consumed_stock(self):
+        from nmed.catalog.models import Product, ProductComponent
+        from nmed.inventory.models import Batch
+
+        from .services import SalesLine
+
+        syrup = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Syrup", manufacturer=self.batch.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Bottle",
+        )
+        # 10 kit packs consume 1 unit/pack of `product`: 7 from earliest batch + 3 from second batch
+        self.batch.current_qty = 7
+        self.batch.save()
+        second_batch = Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.batch.product, batch_number="DEF",
+            expiry_date=self.batch.expiry_date + timedelta(days=30), mrp=Decimal("100"),
+            purchase_rate=Decimal("30"), sale_rate=Decimal("60"), current_qty=10,
+        )
+        syrup_batch = Batch.unscoped_objects.create(
+            tenant=self.tenant, product=syrup, batch_number="SYR",
+            expiry_date=self.batch.expiry_date + timedelta(days=60), mrp=Decimal("50"),
+            purchase_rate=Decimal("20"), sale_rate=Decimal("40"), current_qty=20,
+        )
+        kit = Product.unscoped_objects.create(
+            tenant=self.tenant, name="Split Kit", manufacturer=self.batch.product.manufacturer,
+            gst_rate=Decimal("12"), unit_label="Kit", is_composite=True,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=kit, component=self.batch.product, quantity=1,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=kit, component=syrup, quantity=1,
+        )
+
+        invoice = post_sale(
+            submission_key=uuid4(), customer_id=self.customer.pk, bill_date=date(2026, 11, 28),
+            invoice_type="TAX_INVOICE", payment_mode="CREDIT",
+            lines=[SalesLine(product_id=kit.pk, batch_id=None, quantity=10, free_quantity=0,
+                             rate=Decimal("100"), discount_pct=Decimal("0"))],
+        )
+        self.batch.refresh_from_db()
+        second_batch.refresh_from_db()
+        syrup_batch.refresh_from_db()
+        self.assertEqual((self.batch.current_qty, second_batch.current_qty, syrup_batch.current_qty), (0, 7, 10))
+
+        kit_item = invoice.items.get()
+        first = post_sales_return(
+            submission_key=uuid4(), invoice_id=invoice.pk, return_date=date(2026, 11, 29),
+            reason="Partial 1", lines=[ReturnLine(kit_item.pk, 5, 0, False)],
+        )
+        self.batch.refresh_from_db()
+        second_batch.refresh_from_db()
+        self.assertEqual((self.batch.current_qty, second_batch.current_qty), (3, 8))
+
+        second = post_sales_return(
+            submission_key=uuid4(), invoice_id=invoice.pk, return_date=date(2026, 11, 30),
+            reason="Partial 2", lines=[ReturnLine(kit_item.pk, 5, 0, False)],
+        )
+        self.batch.refresh_from_db()
+        second_batch.refresh_from_db()
+        syrup_batch.refresh_from_db()
+        self.assertEqual((self.batch.current_qty, second_batch.current_qty, syrup_batch.current_qty), (7, 10, 20))
+        self.assertEqual(first.net_amount + second.net_amount, invoice.net_amount)
+
 
 class SalesReturnViewsTests(TestCase):
     def setUp(self):

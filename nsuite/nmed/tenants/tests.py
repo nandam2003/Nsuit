@@ -64,3 +64,25 @@ class TenantProfileTests(TestCase):
             self.client.get(reverse("admin:tenants_tenant_delete", args=[self.tenant.pk])).status_code,
             403,
         )
+
+    def test_invoice_sequence_next_number_includes_financial_year(self):
+        from .models import InvoiceSequence
+
+        sequence = InvoiceSequence.objects.create(
+            tenant=self.tenant, financial_year="2026-27",
+            series_type=InvoiceSequence.SeriesType.SALE, prefix="INV",
+        )
+        self.assertEqual(sequence.next_number(), "INV-2026-27-0001")
+        self.assertEqual(str(sequence), "INV-2026-27-0001")
+        self.assertEqual(sequence.next_number(), "INV-2026-27-0002")
+
+    def test_profile_exposes_logo_and_validates_prefixes(self):
+        from .forms import TenantProfileForm
+
+        self.assertIn("logo", TenantProfileForm.Meta.fields)
+        self.client.force_login(self.admin)
+        for bad in ("", "INV/1", "INV-1", "IN V"):
+            with self.subTest(bad=bad):
+                response = self.client.post(reverse("tenant_profile"), {**self.data, "invoice_prefix": bad})
+                self.assertContains(response, "Prefix must be non-empty and contain only letters and digits.")
+        self.assertContains(self.client.get(reverse("tenant_profile")), 'enctype="multipart/form-data"')

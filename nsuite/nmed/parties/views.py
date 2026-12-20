@@ -27,7 +27,8 @@ SUPPLIER_TYPES = (Party.PartyType.SUPPLIER, Party.PartyType.BOTH)
 
 class PartyListView(MasterListView):
     model = Party
-    ordering = ["name"]
+    ordering = ["name", "pk"]
+    paginate_by = 50
     search_fields = ("name", "phone", "gstin")
     title = "Customers"
     create_url = "party_create"

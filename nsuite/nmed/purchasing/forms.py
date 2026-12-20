@@ -4,6 +4,7 @@ from uuid import uuid4
 from django import forms
 from django.forms import formset_factory
 from django.utils import timezone
+from nsuite_core.utils.dates import financial_year_for, fy_start, validate_bill_date
 
 from nmed.billing.forms import SalesReturnForm
 from nmed.catalog.models import Product
@@ -32,9 +33,22 @@ class PurchaseEntryForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        today = timezone.localdate()
+        self.fields["bill_date"].widget.attrs.update({
+            "min": fy_start(financial_year_for(today)).isoformat(),
+            "max": today.isoformat(),
+        })
         self.fields["supplier"].queryset = Party.objects.filter(
             is_active=True, party_type__in=[Party.PartyType.SUPPLIER, Party.PartyType.BOTH]
         ).order_by("name")
+
+    def clean_bill_date(self):
+        bill_date = self.cleaned_data["bill_date"]
+        try:
+            validate_bill_date(bill_date, today=timezone.localdate(), label="Bill date")
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from exc
+        return bill_date
 
 
 class PurchaseLineForm(OpeningStockForm):
@@ -116,6 +130,10 @@ class UnlinkedExpiryReturnForm(forms.Form):
         self.fields["supplier"].queryset = Party.objects.filter(
             is_active=True, party_type__in=[Party.PartyType.SUPPLIER, Party.PartyType.BOTH]
         ).order_by("name")
+        if batch is not None and not self.is_bound:
+            self.initial.setdefault("quantity", batch.current_qty)
+            self.initial.setdefault("rate", batch.purchase_rate)
+            self.initial.setdefault("gst_rate", batch.product.effective_gst_rate)
 
     def clean_discount_pct(self):
         return self.cleaned_data.get("discount_pct") or Decimal("0")

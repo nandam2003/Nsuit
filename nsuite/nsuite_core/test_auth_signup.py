@@ -2,6 +2,7 @@ import re
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.cache import cache
 from django.db import IntegrityError
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -11,6 +12,9 @@ User = get_user_model()
 
 
 class Phase1AuthTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
     def _signup_payload(self, **overrides):
         data = {
             "full_name": "Arjun Rao",

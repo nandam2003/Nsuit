@@ -376,6 +376,7 @@ class PnlJsonView(AccountantRequiredMixin, TenantRequiredMixin, View):
                 "net_purchases_taxable": float(expenses.net_purchases_taxable),
                 "net_input_gst": float(expenses.net_input_gst),
                 "freight_and_adjustments": float(expenses.freight_and_adjustments),
+                "round_off": float(expenses.round_off),
                 "total_expenses": float(expenses.total_expenses),
                 "supplier_payments": float(expenses.supplier_payments),
                 "customer_refunds": float(expenses.customer_refunds),

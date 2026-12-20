@@ -316,3 +316,35 @@ class CompositeConversionConcurrencyTests(TransactionTestCase):
         self.assertContains(response, "Cannot convert to a composite item because batches already exist")
         product.refresh_from_db()
         self.assertFalse(product.is_composite)
+
+
+class CodeNormalizationTests(TestCase):
+    def test_manufacturer_and_hsn_normalize_and_enforce_case_insensitive_uniqueness(self):
+        from nmed.tenants.models import Tenant
+
+        from .forms import HsnCodeForm, ManufacturerForm
+        from .models import HsnCode, Manufacturer
+
+        tenant = Tenant.objects.create(name="Agency", address="Addr", phone="1")
+        set_current_tenant(str(tenant.pk))
+        try:
+            self.assertFalse(hasattr(HsnCodeForm, "clean_short_code"))
+            Manufacturer.unscoped_objects.create(tenant=tenant, name="Cipla", short_code="CIP")
+            mfr_form = ManufacturerForm(data={"name": "Dup", "short_code": " cip ", "is_active": True})
+            self.assertFalse(mfr_form.is_valid())
+            self.assertIn("short_code", mfr_form.errors)
+
+            ok_mfr = ManufacturerForm(data={"name": "Lupin", "short_code": " lup ", "is_active": True})
+            self.assertTrue(ok_mfr.is_valid())
+            self.assertEqual(ok_mfr.cleaned_data["short_code"], "LUP")
+
+            HsnCode.unscoped_objects.create(tenant=tenant, code="HSN3004", description="Existing", gst_rate="12")
+            hsn_form = HsnCodeForm(data={"code": " hsn3004 ", "description": "Dup", "gst_rate": "12"})
+            self.assertFalse(hsn_form.is_valid())
+            self.assertIn("code", hsn_form.errors)
+
+            ok_hsn = HsnCodeForm(data={"code": " hsn3005 ", "description": "Medicines", "gst_rate": "12"})
+            self.assertTrue(ok_hsn.is_valid(), ok_hsn.errors)
+            self.assertEqual(ok_hsn.cleaned_data["code"], "HSN3005")
+        finally:
+            clear_tenant_context()

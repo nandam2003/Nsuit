@@ -23,9 +23,10 @@ class VoucherListView(AccountantRequiredMixin, TenantRequiredMixin, ListView):
     model = PaymentVoucher
     template_name = "nmed/ledger/vouchers.html"
     context_object_name = "vouchers"
+    paginate_by = 50
 
     def get_queryset(self):
-        return super().get_queryset().select_related("party").order_by("-voucher_date", "-created_at")
+        return super().get_queryset().select_related("party").order_by("-voucher_date", "-created_at", "-pk")
 
 
 class VoucherCreateView(AccountantRequiredMixin, TenantRequiredMixin, View):
@@ -47,6 +48,13 @@ class VoucherCreateView(AccountantRequiredMixin, TenantRequiredMixin, View):
                 form.initial.setdefault("voucher_type", PaymentVoucher.VoucherType.RECEIPT)
                 form.initial.setdefault("party", str(inv.customer_id))
                 form.initial["invoice"] = str(inv.pk)
+        purchase_invoice_id = request.GET.get("purchase_invoice", "").strip()
+        if purchase_invoice_id:
+            pinv = form.fields["purchase_invoice"].queryset.filter(pk=purchase_invoice_id).first()
+            if pinv:
+                form.initial.setdefault("voucher_type", PaymentVoucher.VoucherType.PAYMENT)
+                form.initial.setdefault("party", str(pinv.supplier_id))
+                form.initial["purchase_invoice"] = str(pinv.pk)
         return render(request, self.template_name, {"form": form, "title": "Payment / receipt", "view": self})
 
     def post(self, request):
@@ -132,7 +140,7 @@ class OutstandingView(AccountantRequiredMixin, TenantRequiredMixin, TemplateView
         purchases = PurchaseInvoice.objects.filter(
             status=PurchaseInvoice.Status.FINAL, payment_mode=PurchaseInvoice.PaymentMode.CREDIT,
             bill_date__lte=today,
-        ).annotate(
+        ).select_related("supplier").annotate(
             allocated=Coalesce(
                 Sum(
                     "payment_allocations__amount",
@@ -147,7 +155,11 @@ class OutstandingView(AccountantRequiredMixin, TenantRequiredMixin, TemplateView
         ).order_by("bill_date", "bill_number")
         purchase_returns = {
             entry["original_invoice_id"]: entry["total"]
-            for entry in PurchaseReturn.objects.filter(status=PurchaseReturn.Status.FINAL, debit_note_date__lte=today)
+            for entry in PurchaseReturn.objects.filter(
+                status=PurchaseReturn.Status.FINAL,
+                original_invoice_id__isnull=False,
+                debit_note_date__lte=today,
+            )
             .values("original_invoice_id").annotate(total=Sum("net_amount"))
         }
         purchase_ageing = []
@@ -158,4 +170,17 @@ class OutstandingView(AccountantRequiredMixin, TenantRequiredMixin, TemplateView
                 bucket = "0-30" if days <= 30 else "31-60" if days <= 60 else "60+"
                 purchase_ageing.append((invoice, outstanding, days, bucket))
         context["purchase_ageing"] = purchase_ageing
+        unlinked_purchase_returns = list(
+            PurchaseReturn.objects.filter(
+                status=PurchaseReturn.Status.FINAL,
+                original_invoice__isnull=True,
+                debit_note_date__lte=today,
+            )
+            .select_related("supplier")
+            .order_by("debit_note_date", "debit_note_number")
+        )
+        context["unlinked_purchase_returns"] = unlinked_purchase_returns
+        context["unlinked_purchase_return_total"] = sum(
+            (note.net_amount for note in unlinked_purchase_returns), Decimal("0.00")
+        )
         return context

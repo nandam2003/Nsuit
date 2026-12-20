@@ -193,3 +193,22 @@ class OpeningBalanceConcurrencyTests(TransactionTestCase):
         self.assertContains(response, "Opening balance and date cannot be changed after ledger entries exist.")
         customer.refresh_from_db()
         self.assertEqual(customer.opening_balance, 0)
+
+
+class PartyCreditLimitValidationTests(TestCase):
+    def test_negative_credit_limit_is_rejected(self):
+        from .forms import PartyForm
+        from .models import Party
+
+        tenant = Tenant.objects.create(name="Agency", address="Addr", phone="1")
+        set_current_tenant(str(tenant.pk))
+        try:
+            form = PartyForm(data={
+                "name": "Bad Credit", "party_type": Party.PartyType.MEDICAL_SHOP,
+                "credit_limit": "-1.00", "credit_period_days": "30",
+                "opening_balance": "0", "is_active": True,
+            })
+            self.assertFalse(form.is_valid())
+            self.assertIn("credit_limit", form.errors)
+        finally:
+            clear_tenant_context()

@@ -73,6 +73,10 @@ class Tenant(models.Model):
         default=30,
         help_text="Red warning: batches expiring within this many days",
     )
+    enforce_credit_limit = models.BooleanField(
+        default=False,
+        help_text="Block credit sales when the customer's projected balance exceeds their credit limit",
+    )
 
     # Bank details for PDF
     bank_name = models.CharField(max_length=100, blank=True)
@@ -125,7 +129,7 @@ class InvoiceSequence(models.Model):
         verbose_name = "Invoice Sequence"
 
     def __str__(self):
-        return f"{self.prefix}-{self.last_number:04d} ({self.financial_year})"
+        return f"{self.prefix}-{self.financial_year}-{self.last_number:04d}"
 
     def next_number(self) -> str:
         """
@@ -134,4 +138,4 @@ class InvoiceSequence(models.Model):
         """
         self.last_number += 1
         self.save(update_fields=["last_number"])
-        return f"{self.prefix}-{self.last_number:04d}"
+        return f"{self.prefix}-{self.financial_year}-{self.last_number:04d}"

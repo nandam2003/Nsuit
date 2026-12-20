@@ -58,6 +58,7 @@
     <div class="page-header__sub">Inventory &amp; Composite Pack Tracking</div>
   </div>
   <div class="page-header__actions">
+    <a href="{% url 'reorder_suggestions' %}" class="btn btn-ghost btn-sm">Reorder Suggestions</a>
     <a href="{% url 'quarantined_stock_list' %}" class="btn btn-ghost btn-sm">Quarantine</a>
     {% if user.is_admin %}
     <a href="{% url 'opening_stock' %}" class="btn btn-outline btn-sm">Opening Stock</a>
@@ -360,6 +361,7 @@
       </tbody>
     </table>
   </div>
+  {% include "core/pagination.html" %}
 </section>
 {% endblock %}
 

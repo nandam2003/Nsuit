@@ -6,6 +6,7 @@ This avoids duplicating address/contact fields across multiple models.
 """
 from decimal import Decimal
 
+from django.core.validators import MinValueValidator
 from django.db import models
 from nsuite_core.models import TenantModel
 
@@ -52,13 +53,18 @@ class Party(TenantModel):
     aadhaar_no = models.CharField(max_length=12, blank=True)
 
     # Credit terms (for customer parties)
-    credit_limit = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    credit_limit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+    )
     credit_period_days = models.PositiveIntegerField(
         default=30,
         help_text="Credit period in days — used for ageing report",
     )
 
-    # Opening balance (DR = we owe them; CR = they owe us)
+    # Opening balance (DR = they owe us; CR = we owe them)
     opening_balance = models.DecimalField(
         max_digits=12,
         decimal_places=2,

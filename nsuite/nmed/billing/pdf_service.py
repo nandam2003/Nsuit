@@ -6,6 +6,7 @@ from pathlib import Path
 
 from django.http import HttpResponse
 from django.template.loader import render_to_string
+from django.utils.text import get_valid_filename
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,13 @@ class PdfResponseMixin:
                 "PDF renderer unavailable. Install the WeasyPrint native dependencies or use the print page.",
                 status=503, content_type="text/plain",
             )
+        doc_number = (
+            getattr(self.object, "bill_number", "")
+            or getattr(self.object, "credit_note_number", "")
+            or getattr(self.object, "debit_note_number", "")
+            or f"document-{self.object.pk}"
+        )
+        filename = get_valid_filename(f"{doc_number}.pdf")
         response = HttpResponse(pdf, content_type="application/pdf")
-        response["Content-Disposition"] = f'inline; filename="document-{self.object.pk}.pdf"'
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
         return response

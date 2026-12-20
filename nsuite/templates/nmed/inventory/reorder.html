@@ -1,0 +1,98 @@
+{% extends "core/base.html" %}
+{% block title %}Reorder Suggestions | NMed{% endblock %}
+{% block nav_inventory %}active{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-header__title">Reorder Suggestions</h1>
+    <div class="page-header__sub">Based on net sales velocity over the last {{ lookback_days }} days, targeting {{ cover_days }} days of stock cover.</div>
+  </div>
+  <div class="page-header__actions">
+    {% if user.can_post_invoices or user.is_superuser %}
+    <a href="{% url 'purchase_create' %}" class="btn btn-primary btn-sm">Record Purchase</a>
+    {% endif %}
+    <a href="{% url 'inventory_list' %}" class="btn btn-ghost btn-sm">&larr; Stock &amp; Batches</a>
+  </div>
+</div>
+
+<div class="stat-grid" style="margin-bottom:1.25rem">
+  <div class="stat-card"><div><div class="stat-card__label">Items to Reorder</div><div class="stat-card__value">{{ suggestions|length }}</div></div></div>
+  <div class="stat-card"><div><div class="stat-card__label">Out of Stock</div><div class="stat-card__value {% if critical_count %}text-danger{% endif %}">{{ critical_count }}</div></div></div>
+  <div class="stat-card"><div><div class="stat-card__label">Total Suggested Units</div><div class="stat-card__value">{{ total_suggested_units }}</div></div></div>
+</div>
+
+<div class="card" style="margin-bottom:1rem">
+  <form method="get" style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="form-group" style="margin:0">
+      <label for="reorder-days">Sales lookback</label>
+      <select id="reorder-days" name="days" onchange="this.form.submit()">
+        {% for d in lookback_options %}
+        <option value="{{ d }}"{% if d == lookback_days %} selected{% endif %}>Last {{ d }} days</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-group" style="margin:0">
+      <label for="reorder-cover">Target stock cover</label>
+      <select id="reorder-cover" name="cover" onchange="this.form.submit()">
+        {% for c in cover_options %}
+        <option value="{{ c }}"{% if c == cover_days %} selected{% endif %}>{{ c }} days</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-outline btn-sm">Apply</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Product</th>
+          <th>Urgency</th>
+          <th class="col-num">Sellable</th>
+          <th class="col-num">Sold ({{ lookback_days }}d)</th>
+          <th class="col-num">Avg / Day</th>
+          <th class="col-num">Cover (Days)</th>
+          <th class="col-num">Target</th>
+          <th class="col-num">Suggested Qty</th>
+          <th>Reason</th>
+          <th style="width:100px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in suggestions %}
+        <tr>
+          <td>
+            <a href="{% url 'inventory_product' row.product.pk %}" style="font-weight:600">{{ row.product.name }}</a>
+            {% if row.product.short_code %}<span class="code-pill" style="margin-left:.35rem">{{ row.product.short_code }}</span>{% endif %}
+            <div class="text-xs text-muted">{{ row.product.manufacturer.short_code }} &middot; {{ row.product.display_unit }}</div>
+          </td>
+          <td>
+            <span class="badge {% if row.urgency == 'CRITICAL' %}badge-red{% elif row.urgency == 'HIGH' %}badge-yellow{% else %}badge-blue{% endif %}">
+              {{ row.urgency|title }}
+            </span>
+          </td>
+          <td class="td-num">{{ row.sellable_qty }}</td>
+          <td class="td-num">{{ row.net_sold_qty }}</td>
+          <td class="td-num">{{ row.avg_daily_sales }}</td>
+          <td class="td-num">{% if row.days_of_cover is not None %}{{ row.days_of_cover }}{% else %}&mdash;{% endif %}</td>
+          <td class="td-num">{{ row.target_stock }}</td>
+          <td class="td-num" style="font-weight:700;color:var(--accent)">{{ row.suggested_qty }}</td>
+          <td class="text-sm text-muted">{{ row.reason }}</td>
+          <td style="text-align:right;white-space:nowrap">
+            <a href="{% url 'inventory_product' row.product.pk %}" class="btn btn-ghost btn-xs">Batches</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="10" style="text-align:center;color:var(--text-s);padding:2.5rem">
+            All active products are sufficiently stocked for the next {{ cover_days }} days.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
