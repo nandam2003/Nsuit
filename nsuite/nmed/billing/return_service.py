@@ -110,13 +110,16 @@ def post_sales_return(
             if not item_cons:
                 raise ValidationError("Original batch consumption details are missing for this kit.")
             total_sold_packs = item.qty + item.free_qty
-            total_ret_packs = line.quantity + line.free_quantity
-            # Proportional integer allocation per consumed batch
+            prior_ret_packs = (prior["quantity"] or 0) + (prior["free"] or 0)
+            cum_ret_packs = prior_ret_packs + line.quantity + line.free_quantity
+            # Cumulative telescoping allocation per consumed batch so split returns never lose units
             for cons in item_cons:
                 batch = batches[cons.batch_id]
                 if not line.quarantine and (batch.quarantine or batch.expiry_date < timezone.localdate()):
                     raise ValidationError("Expired or quarantined stock must be returned to quarantine.")
-                qty_back = (cons.qty_deducted * total_ret_packs) // total_sold_packs
+                cum_expected = (cons.qty_deducted * cum_ret_packs) // total_sold_packs
+                prior_expected = (cons.qty_deducted * prior_ret_packs) // total_sold_packs
+                qty_back = cum_expected - prior_expected
                 if qty_back > 0:
                     restore_batches.append((batch, qty_back))
 

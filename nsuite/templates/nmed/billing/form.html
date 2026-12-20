@@ -527,7 +527,7 @@
     }
 
     const warn = opts.creditLimitExceeded
-      ? `<div class="preview-panel__warn" role="alert">&#9888; Projected balance exceeds credit limit (${fmtInr(opts.creditLimit)})</div>`
+      ? `<div class="preview-panel__warn" role="alert">&#9888; ${opts.creditLimitBlocked ? "Blocked: projected balance exceeds credit limit" : "Projected balance exceeds credit limit"} (${fmtInr(opts.creditLimit)})</div>`
       : "";
 
     const meta = opts.metaText ? `<div class="nsb-summary-meta"><span>${opts.metaText}</span></div>` : "";
@@ -657,6 +657,7 @@
           net: data.net,
           creditLimit: data.credit_limit,
           creditLimitExceeded: data.credit_limit_exceeded,
+          creditLimitBlocked: data.credit_limit_blocked,
           metaText: `Projected balance: ${fmtInr(data.projected_balance)}`,
         });
       } catch (error) {

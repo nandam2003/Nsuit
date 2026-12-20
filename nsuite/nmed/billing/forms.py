@@ -7,6 +7,7 @@ from django.db.models.functions import Coalesce
 from django.forms import formset_factory
 from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
+from nsuite_core.utils.dates import financial_year_for, fy_start, validate_bill_date
 
 from nmed.catalog.models import Product
 from nmed.catalog.widgets import ProductSelect
@@ -54,10 +55,16 @@ class SalesEntryForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        today = timezone.localdate()
+        current_fy_start = fy_start(financial_year_for(today))
+        self.fields["bill_date"].widget.attrs.update({
+            "min": current_fy_start.isoformat(),
+            "max": today.isoformat(),
+        })
         tenant_id = get_current_tenant_id()
         money = DecimalField(max_digits=14, decimal_places=2)
         zero = Value(Decimal("0"), output_field=money)
-        ledger_filter = Q(ledger_entries__tenant_id=tenant_id, ledger_entries__entry_date__lte=timezone.localdate())
+        ledger_filter = Q(ledger_entries__tenant_id=tenant_id, ledger_entries__entry_date__lte=today)
         self.fields["customer"].queryset = Party.objects.filter(
             is_active=True,
             party_type__in=[Party.PartyType.MEDICAL_SHOP, Party.PartyType.DOCTOR, Party.PartyType.BOTH],
@@ -65,6 +72,14 @@ class SalesEntryForm(forms.Form):
             total_debit=Coalesce(Sum("ledger_entries__debit", filter=ledger_filter), zero),
             total_credit=Coalesce(Sum("ledger_entries__credit", filter=ledger_filter), zero),
         ).order_by("name")
+
+    def clean_bill_date(self):
+        bill_date = self.cleaned_data["bill_date"]
+        try:
+            validate_bill_date(bill_date, today=timezone.localdate(), label="Bill date")
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from exc
+        return bill_date
 
 
 class SellableBatchField(forms.ModelChoiceField):

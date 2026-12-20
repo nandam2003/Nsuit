@@ -109,6 +109,10 @@
         <span class="expense-row__label"><span class="expense-row__dot" style="background:#94a3b8"></span>Freight &amp; adjustments</span>
         <span class="expense-row__value" id="de-freight-val">₹{{ expense_summary.freight_and_adjustments|floatformat:2 }}</span>
       </div>
+      <div class="expense-row" id="de-roundoff-row" {% if not expense_summary.round_off %}hidden{% endif %}>
+        <span class="expense-row__label"><span class="expense-row__dot" style="background:#cbd5e1"></span>Round-off</span>
+        <span class="expense-row__value" id="de-roundoff-val">{% if expense_summary.round_off < 0 %}-₹{{ expense_summary.round_off|floatformat:2|cut:"-" }}{% else %}₹{{ expense_summary.round_off|floatformat:2 }}{% endif %}</span>
+      </div>
     </div>
 
     <div class="expense-cash">
@@ -272,6 +276,12 @@
     document.getElementById('de-goods-val').textContent = fmt(exp.net_purchases_taxable);
     document.getElementById('de-gst-val').textContent = fmt(exp.net_input_gst);
     document.getElementById('de-freight-val').textContent = fmt(exp.freight_and_adjustments);
+    const roundOffRow = document.getElementById('de-roundoff-row');
+    if (roundOffRow) {
+      const roundOff = Number(exp.round_off || 0);
+      roundOffRow.hidden = roundOff === 0;
+      document.getElementById('de-roundoff-val').textContent = fmt(roundOff);
+    }
     document.getElementById('de-cash-val').textContent = fmt(exp.cash_outflow);
     document.getElementById('de-pay-val').textContent = fmt(exp.supplier_payments);
     document.getElementById('de-ref-val').textContent = fmt(exp.customer_refunds);

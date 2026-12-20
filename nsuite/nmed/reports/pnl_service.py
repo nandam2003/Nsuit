@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.utils import timezone
 from nsuite_core.utils.money import round2
 
@@ -51,7 +51,7 @@ class PnLMonth:
     def profit_pct(self) -> Decimal | None:
         if self.revenue <= 0:
             return None
-        return (self.gross_profit / self.revenue * 100).quantize(Decimal("0.01"))
+        return round2(self.gross_profit / self.revenue * 100)
 
 
 def pnl_for_range(tenant_id, start: date, end: date) -> PnLMonth:
@@ -151,6 +151,7 @@ class ExpenseSummary:
     supplier_payments: Decimal
     customer_refunds: Decimal
     cash_outflow: Decimal
+    round_off: Decimal = Decimal("0.00")
     purchase_bill_count: int = 0
     return_note_count: int = 0
 
@@ -162,19 +163,17 @@ def expenses_for_range(tenant_id, start: date, end: date) -> ExpenseSummary:
         status=PurchaseInvoice.Status.FINAL,
         bill_date__range=(start, end),
     ).aggregate(
+        count=Count("pk"),
         taxable=Sum("taxable_amount"),
         cgst=Sum("cgst_amount"),
         sgst=Sum("sgst_amount"),
         igst=Sum("igst_amount"),
         freight=Sum("freight_amount"),
         adjustment=Sum("adjustment_amount"),
+        round_off=Sum("round_off"),
         net=Sum("net_amount"),
     )
-    purchase_bill_count = PurchaseInvoice.objects.filter(
-        tenant_id=tenant_id,
-        status=PurchaseInvoice.Status.FINAL,
-        bill_date__range=(start, end),
-    ).count()
+    purchase_bill_count = purchase_agg["count"] or 0
 
     purchase_taxable = purchase_agg["taxable"] or _zero()
     purchase_gst = (
@@ -185,32 +184,28 @@ def expenses_for_range(tenant_id, start: date, end: date) -> ExpenseSummary:
     freight_and_adj = round2(
         (purchase_agg["freight"] or _zero()) + (purchase_agg["adjustment"] or _zero())
     )
+    round_off = round2(purchase_agg["round_off"] or _zero())
     purchase_net = purchase_agg["net"] or _zero()
 
-    ret_qs = PurchaseReturn.objects.filter(
+    ret_agg = PurchaseReturn.objects.filter(
         tenant_id=tenant_id,
         status=PurchaseReturn.Status.FINAL,
         debit_note_date__range=(start, end),
-    )
-    return_note_count = ret_qs.count()
-    ret_net = ret_qs.aggregate(net=Sum("net_amount"))["net"] or _zero()
-
-    ret_item_agg = PurchaseReturnItem.objects.filter(
-        tenant_id=tenant_id,
-        return_invoice__tenant_id=tenant_id,
-        return_invoice__status=PurchaseReturn.Status.FINAL,
-        return_invoice__debit_note_date__range=(start, end),
     ).aggregate(
-        taxable=Sum("taxable_value"),
+        count=Count("pk"),
+        taxable=Sum("taxable_amount"),
         cgst=Sum("cgst_amount"),
         sgst=Sum("sgst_amount"),
         igst=Sum("igst_amount"),
+        net=Sum("net_amount"),
     )
-    ret_taxable = ret_item_agg["taxable"] or _zero()
+    return_note_count = ret_agg["count"] or 0
+    ret_net = ret_agg["net"] or _zero()
+    ret_taxable = ret_agg["taxable"] or _zero()
     ret_gst = (
-        (ret_item_agg["cgst"] or _zero())
-        + (ret_item_agg["sgst"] or _zero())
-        + (ret_item_agg["igst"] or _zero())
+        (ret_agg["cgst"] or _zero())
+        + (ret_agg["sgst"] or _zero())
+        + (ret_agg["igst"] or _zero())
     )
 
     supplier_payments = PaymentVoucher.objects.filter(
@@ -229,6 +224,7 @@ def expenses_for_range(tenant_id, start: date, end: date) -> ExpenseSummary:
         net_purchases_taxable=round2(purchase_taxable - ret_taxable),
         net_input_gst=round2(purchase_gst - ret_gst),
         freight_and_adjustments=freight_and_adj,
+        round_off=round_off,
         total_expenses=round2(purchase_net - ret_net),
         supplier_payments=round2(supplier_payments),
         customer_refunds=round2(customer_refunds),

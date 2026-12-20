@@ -193,6 +193,33 @@ class SalesServiceTests(TestCase):
         item = invoice.items.get()
         self.assertEqual(item.consumptions.count(), 2)
 
+    def test_bill_date_blocks_future_closed_fy_and_backward_sequence(self):
+        today = timezone.localdate()
+        with self.assertRaisesMessage(ValidationError, "future"):
+            post_sale(**{**self.data, "bill_date": today + timedelta(days=1)})
+        with self.assertRaisesMessage(ValidationError, "closed financial year"):
+            post_sale(**{**self.data, "bill_date": date(2026, 3, 31)})
+        post_sale(**{**self.data, "bill_date": date(2026, 11, 28)})
+        with self.assertRaisesMessage(ValidationError, "earlier than the latest finalised invoice date"):
+            post_sale(**{**self.data, "submission_key": uuid4(), "bill_date": date(2026, 11, 27)})
+        self.assertEqual(SalesInvoice.objects.count(), 1)
+        self.assertEqual(InvoiceSequence.objects.get().last_number, 1)
+
+    def test_optional_hard_credit_limit_enforcement(self):
+        self.customer.credit_limit = Decimal("100.00")
+        self.customer.save()
+        self.tenant.enforce_credit_limit = True
+        self.tenant.save()
+        with self.assertRaisesMessage(ValidationError, "Credit limit exceeded"):
+            post_sale(**self.data)
+        self.assertFalse(SalesInvoice.objects.exists())
+        self.assertFalse(InvoiceSequence.objects.exists())
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.current_qty, 50)
+        # Cash sale is still permitted even when credit limit is enforced
+        cash_inv = post_sale(**{**self.data, "submission_key": uuid4(), "payment_mode": "CASH"})
+        self.assertEqual(cash_inv.payment_mode, "CASH")
+
 
 class SalesViewsTests(TestCase):
     def setUp(self):
@@ -313,6 +340,7 @@ class SalesViewsTests(TestCase):
         with patch("nmed.billing.pdf_service.render_invoice_pdf", return_value=b"%PDF-1.7\n") as renderer:
             response = self.client.get(reverse("sales_pdf", args=[invoice.pk]))
         self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response["Content-Disposition"], f'inline; filename="{invoice.bill_number}.pdf"')
         self.assertTrue(response.content.startswith(b"%PDF-"))
         self.assertIn("Medicine", renderer.call_args.args[0])
 
@@ -411,7 +439,7 @@ class SalesViewsTests(TestCase):
             "gross": "500.00", "discount": "95.00", "taxable": "405.00",
             "cgst": "24.30", "sgst": "24.30", "igst": "0.00", "round_off": "-0.35", "net": "458.00",
             "current_balance": "0.00", "projected_balance": "458.00",
-            "credit_limit": "0.00", "credit_limit_exceeded": False,
+            "credit_limit": "0.00", "credit_limit_exceeded": False, "credit_limit_blocked": False,
         })
         self.batch.refresh_from_db()
         self.assertEqual(self.batch.current_qty, 50)
@@ -436,8 +464,22 @@ class SalesViewsTests(TestCase):
         self.client.force_login(self.user)
         preview = self.client.post(reverse("sales_preview"), self.data)
         self.assertTrue(preview.json()["credit_limit_exceeded"])
+        self.assertFalse(preview.json()["credit_limit_blocked"])
         self.assertEqual(preview.json()["projected_balance"], "504.00")
         self.assertEqual(self.client.post(reverse("sales_create"), self.data).status_code, 302)
+
+    def test_preview_flags_credit_limit_blocked_when_enforced(self):
+        self.customer.credit_limit = Decimal("100")
+        self.customer.save()
+        self.tenant.enforce_credit_limit = True
+        self.tenant.save()
+        self.client.force_login(self.user)
+        preview = self.client.post(reverse("sales_preview"), self.data)
+        self.assertTrue(preview.json()["credit_limit_exceeded"])
+        self.assertTrue(preview.json()["credit_limit_blocked"])
+        blocked = self.client.post(reverse("sales_create"), self.data)
+        self.assertContains(blocked, "Credit limit exceeded")
+        self.assertFalse(SalesInvoice.unscoped_objects.exists())
 
     def test_cash_preview_does_not_add_invoice_to_credit_balance(self):
         self.customer.credit_limit = Decimal("100")
@@ -485,6 +527,34 @@ class SalesViewsTests(TestCase):
         self.client.force_login(user)
         for name in ("sales_detail", "sales_print", "sales_pdf"):
             self.assertEqual(self.client.get(reverse(name, args=[invoice.pk])).status_code, 404)
+
+    def test_sales_list_paginates_while_keeping_full_summary_totals(self):
+        set_current_tenant(str(self.tenant.pk))
+        try:
+            self.batch.current_qty = 100
+            self.batch.save()
+            one_unit = SalesLine(
+                product_id=self.batch.product_id, batch_id=self.batch.pk,
+                quantity=1, free_quantity=0, rate=Decimal("50"), discount_pct=Decimal("0"),
+            )
+            for _ in range(52):
+                post_sale(
+                    submission_key=uuid4(), customer_id=self.customer.pk,
+                    bill_date=date(2026, 11, 28), invoice_type="TAX_INVOICE",
+                    payment_mode="CREDIT", lines=[one_unit],
+                )
+        finally:
+            clear_tenant_context()
+        self.client.force_login(self.user)
+        page1 = self.client.get(reverse("sales_list"))
+        self.assertTrue(page1.context["is_paginated"])
+        self.assertEqual(len(page1.context["invoices"]), 50)
+        self.assertEqual(page1.context["status_counts"]["all"], 52)
+        self.assertEqual(page1.context["summary_total_billed"], Decimal("56.00") * 52)
+        self.assertContains(page1, "Page 1 of 2")
+        page2 = self.client.get(reverse("sales_list"), {"page": "2"})
+        self.assertEqual(len(page2.context["invoices"]), 2)
+        self.assertContains(page2, "Page 2 of 2")
 
 
 @skipUnlessDBFeature("has_select_for_update")

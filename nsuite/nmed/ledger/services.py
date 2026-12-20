@@ -24,6 +24,19 @@ class InvoiceAllocation:
     amount: Decimal
 
 
+def party_current_balance(party: Party, *, as_of: date) -> Decimal:
+    """Return a party's ledger balance as of `as_of` (positive = party owes us)."""
+    totals = PartyLedgerEntry.objects.filter(
+        party_id=party.pk, entry_date__lte=as_of
+    ).aggregate(debits=Sum("debit"), credits=Sum("credit"))
+    opening = (
+        party.opening_balance
+        if not party.opening_balance_date or party.opening_balance_date <= as_of
+        else Decimal("0")
+    )
+    return opening + (totals["debits"] or Decimal("0")) - (totals["credits"] or Decimal("0"))
+
+
 def post_party_entry(*, tenant, party, entry_date, entry_type, reference_no, reference_id, debit, credit):
     """Post while the caller holds the party row lock within an atomic transaction."""
     if not connection.in_atomic_block:

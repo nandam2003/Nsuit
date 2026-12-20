@@ -1,6 +1,7 @@
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from nmed.billing.models import SalesInvoice
@@ -14,6 +15,7 @@ from nsuite_core.context import clear_tenant_context, get_current_tenant_id
 
 class JwtApiTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.tenant, self.customer, self.product, self.batch, _ = sale_fixtures()
         self.other, _, self.other_product, self.other_batch, _ = sale_fixtures()
         self.supplier = Party.unscoped_objects.create(

@@ -1,14 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from threading import Barrier
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import connections
 from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
+from django.utils import timezone
 from nsuite_core.context import clear_tenant_context, set_current_tenant
 
 from nmed.catalog.models import Manufacturer, Product
@@ -189,13 +191,22 @@ class PurchaseServiceTests(TestCase):
         earlier = receive_purchase(**{
             **self.data, "supplier_invoice_no": "SUP-2", "bill_date": date(2026, 4, 1),
         })
-        next_year = receive_purchase(**{
-            **self.data, "supplier_invoice_no": "SUP-3", "bill_date": date(2027, 4, 1),
-        })
+        with patch("nmed.purchasing.services.timezone.localdate", return_value=date(2027, 4, 1)):
+            next_year = receive_purchase(**{
+                **self.data, "supplier_invoice_no": "SUP-3", "bill_date": date(2027, 4, 1),
+            })
         self.assertEqual(earlier.bill_number, "PUR-2026-27-0002")
         self.assertEqual(next_year.bill_number, "PUR-2027-28-0001")
         self.assertEqual(list(PartyLedgerEntry.objects.values_list("running_balance", flat=True)),
                          [Decimal("-504"), Decimal("-1008"), Decimal("-1512")])
+
+    def test_purchase_bill_date_rejects_future_and_closed_fy(self):
+        today = timezone.localdate()
+        with self.assertRaisesMessage(ValidationError, "future"):
+            receive_purchase(**{**self.data, "bill_date": today + timedelta(days=1)})
+        with self.assertRaisesMessage(ValidationError, "closed financial year"):
+            receive_purchase(**{**self.data, "bill_date": date(2026, 3, 31)})
+        self.assertFalse(PurchaseInvoice.objects.exists())
 
 
 class PurchaseViewsTests(TestCase):
@@ -387,6 +398,15 @@ class PurchaseViewsTests(TestCase):
         self.assertRedirects(response, reverse("purchase_detail", args=[invoice.pk]))
         self.assertTrue(invoice.purchase_rate_inclusive)
         self.assertEqual(invoice.net_amount, Decimal("112"))
+
+    def test_duplicate_supplier_invoice_number_is_case_insensitive(self):
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.post(reverse("purchase_create"), self.data).status_code, 302)
+        response = self.client.post(
+            reverse("purchase_create"), {**self.data, "supplier_invoice_no": "sup-1"}
+        )
+        self.assertContains(response, "already been received")
+        self.assertEqual(PurchaseInvoice.unscoped_objects.count(), 1)
 
 
 @skipUnlessDBFeature("has_select_for_update")

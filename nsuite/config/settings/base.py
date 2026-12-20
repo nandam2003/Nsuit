@@ -3,6 +3,7 @@ NSuit – Base Django Settings
 Shared by local.py and production.py.
 """
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 from decouple import Config, RepositoryEnv
 from decouple import config as default_config
@@ -108,22 +109,45 @@ WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
 # ---------------------------------------------------------------------------
-# Database – PostgreSQL
+# Database – PostgreSQL (DATABASE_URL for Neon; falls back to DB_* settings)
 # ---------------------------------------------------------------------------
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": config("DB_NAME", default="nsuite_dev"),
-        "USER": config("DB_USER", default="postgres"),
-        "PASSWORD": config("DB_PASSWORD", default=""),
-        "HOST": config("DB_HOST", default="localhost"),
-        "PORT": config("DB_PORT", default="5432"),
-        "CONN_MAX_AGE": 60,
-        "OPTIONS": {
-            "connect_timeout": 10,
-        },
+DATABASE_URL = config("DATABASE_URL", default="")
+if DATABASE_URL:
+    _parsed_db = urlparse(DATABASE_URL)
+    _db_options = {
+        "connect_timeout": 10,
+        **{k: v[0] for k, v in parse_qs(_parsed_db.query).items() if v},
     }
-}
+    _db_options.setdefault("sslmode", "require")
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": unquote(_parsed_db.path.lstrip("/")),
+            "USER": unquote(_parsed_db.username or ""),
+            "PASSWORD": unquote(_parsed_db.password or ""),
+            "HOST": _parsed_db.hostname or "",
+            "PORT": str(_parsed_db.port or 5432),
+            "CONN_MAX_AGE": 300,
+            "CONN_HEALTH_CHECKS": True,
+            "DISABLE_SERVER_SIDE_CURSORS": True,
+            "OPTIONS": _db_options,
+        }
+    }
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": config("DB_NAME", default="nsuite_dev"),
+            "USER": config("DB_USER", default="postgres"),
+            "PASSWORD": config("DB_PASSWORD", default=""),
+            "HOST": config("DB_HOST", default="localhost"),
+            "PORT": config("DB_PORT", default="5432"),
+            "CONN_MAX_AGE": 60,
+            "OPTIONS": {
+                "connect_timeout": 10,
+            },
+        }
+    }
 
 # ---------------------------------------------------------------------------
 # Custom User Model
@@ -180,7 +204,14 @@ USE_TZ = True
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
@@ -201,7 +232,27 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min",
+        "user": "120/min",
+        "token": "10/min",
+        "token_refresh": "20/min",
+    },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# Per-IP POST rate limits for HTML authentication views: (max_requests, window_seconds).
+# For multi-worker production deployments, configure a shared CACHES backend (e.g. Redis).
+AUTH_RATE_LIMITS = {
+    "login": (10, 60),
+    "signup": (5, 300),
+    "password_reset": (5, 300),
+    "password_reset_confirm": (10, 300),
 }
 
 SPECTACULAR_SETTINGS = {

@@ -12,8 +12,8 @@ class ManufacturerForm(forms.ModelForm):
         fields = ["name", "short_code", "address", "phone", "is_active"]
 
     def clean_short_code(self):
-        short_code = self.cleaned_data["short_code"]
-        matches = Manufacturer.objects.filter(short_code=short_code)
+        short_code = (self.cleaned_data.get("short_code") or "").strip().upper()
+        matches = Manufacturer.objects.filter(short_code__iexact=short_code)
         if self.instance.pk:
             matches = matches.exclude(pk=self.instance.pk)
         if matches.exists():
@@ -27,20 +27,10 @@ class HsnCodeForm(forms.ModelForm):
         fields = ["code", "description", "gst_rate"]
 
     def clean_code(self):
-        code = self.cleaned_data["code"]
-        matches = HsnCode.objects.filter(code=code).exclude(pk=self.instance.pk)
+        code = (self.cleaned_data.get("code") or "").strip().upper()
+        matches = HsnCode.objects.filter(code__iexact=code).exclude(pk=self.instance.pk)
         if matches.exists():
             raise forms.ValidationError("This HSN code is already in use.")
-        return code
-
-    def clean_short_code(self):
-        code = (self.cleaned_data.get("short_code") or "").strip().upper()
-        if code:
-            matches = Product.objects.filter(short_code__iexact=code)
-            if self.instance.pk:
-                matches = matches.exclude(pk=self.instance.pk)
-            if matches.exists():
-                raise forms.ValidationError(f"Short code '{code}' is already assigned to another product.")
         return code
 
     def clean_gst_rate(self):

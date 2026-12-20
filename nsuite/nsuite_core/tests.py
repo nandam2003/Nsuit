@@ -76,3 +76,53 @@ class FoundationTests(TestCase):
         self.user.user_permissions.add(permission)
         self.client.force_login(self.user)
         self.assertEqual(self.client.get(reverse("admin:nsuite_core_user_changelist")).status_code, 403)
+
+
+class UtilitiesAndSettingsTests(SimpleTestCase):
+    def test_amount_in_words_carry_and_negative_amounts(self):
+        from decimal import Decimal
+
+        from nsuite_core.utils.text import amount_in_words
+
+        self.assertEqual(amount_in_words(Decimal("10.999")), "Rupees Eleven Only")
+        self.assertEqual(amount_in_words(Decimal("-10.50")), "Rupees Minus Ten And Fifty Paise Only")
+        self.assertEqual(amount_in_words(Decimal("-0.00")), "Rupees Zero Only")
+
+    def test_indian_number_format_negatives_and_decimals(self):
+        from decimal import Decimal
+
+        from nsuite_core.utils.text import indian_number_format
+
+        self.assertEqual(indian_number_format(-123), "-123")
+        self.assertEqual(indian_number_format(-12345), "-12,345")
+        self.assertEqual(indian_number_format(Decimal("1234.99")), "1,234.99")
+        self.assertEqual(indian_number_format(1234567), "12,34,567")
+        with self.assertRaises(ValueError):
+            indian_number_format(Decimal("NaN"))
+
+    def test_parse_expiry_str_rejects_malformed_years(self):
+        from datetime import date
+
+        from nsuite_core.utils.dates import parse_expiry_str
+
+        self.assertEqual(parse_expiry_str("08/27"), date(2027, 8, 31))
+        self.assertEqual(parse_expiry_str("02/2028"), date(2028, 2, 29))
+        for bad in ("08/202", "08/-5", "08/0025", "13/27", "00/27"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_expiry_str(bad)
+
+    def test_django_52_storages_uses_whitenoise_manifest_in_production(self):
+        from importlib import import_module
+
+        from django.conf import settings
+
+        prod = import_module("config.settings.production")
+        self.assertEqual(
+            prod.STORAGES["staticfiles"]["BACKEND"],
+            "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        )
+        self.assertEqual(
+            settings.STORAGES["staticfiles"]["BACKEND"],
+            "django.contrib.staticfiles.storage.StaticFilesStorage",
+        )
+        self.assertFalse(hasattr(settings, "STATICFILES_STORAGE"))

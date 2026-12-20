@@ -350,8 +350,15 @@ class ReportTests(TestCase):
         exp = expenses_for_range(self.tenant.pk, date(2026, 11, 1), date(2026, 11, 30))
         clear_tenant_context()
 
-        self.assertEqual(exp.net_purchases_taxable, purchase.taxable_amount)
-        self.assertEqual(exp.total_expenses, purchase.net_amount)
+        self.assertEqual(exp.net_purchases_taxable, Decimal("10.00"))
+        self.assertEqual(exp.net_input_gst, Decimal("1.20"))
+        self.assertEqual(exp.freight_and_adjustments, Decimal("0.00"))
+        self.assertEqual(exp.round_off, Decimal("-0.20"))
+        self.assertEqual(exp.total_expenses, Decimal("11.00"))
+        self.assertEqual(
+            exp.net_purchases_taxable + exp.net_input_gst + exp.freight_and_adjustments + exp.round_off,
+            exp.total_expenses,
+        )
         self.assertEqual(exp.supplier_payments, Decimal("25.00"))
         self.assertEqual(exp.customer_refunds, Decimal("5.00"))
         self.assertEqual(exp.cash_outflow, Decimal("30.00"))
@@ -388,7 +395,44 @@ class ReportTests(TestCase):
 
         # Verify pnl_json exposes expenses matching the database
         payload = self.client.get(reverse("pnl_json"), {"period": "q3"}).json()
-        self.assertEqual(payload["expenses"]["total_expenses"], float(purchase.net_amount))
+        self.assertEqual(payload["expenses"]["round_off"], -0.2)
+        self.assertEqual(payload["expenses"]["total_expenses"], 11.0)
         self.assertEqual(payload["expenses"]["cash_outflow"], 30.0)
         self.assertEqual(payload["expenses"]["purchase_bill_count"], 1)
-        self.assertIsNotNone(payload["summary"]["difference_pct"])
+        self.assertEqual(payload["summary"]["difference_pct"], 97.78)
+
+    def test_expenses_reconcile_after_full_purchase_return(self):
+        from nmed.purchasing.models import PurchaseInvoice, PurchaseItem
+        from nmed.purchasing.return_service import PurchaseReturnLine, post_purchase_return
+        from nmed.reports.pnl_service import expenses_for_range
+
+        set_current_tenant(str(self.tenant.pk))
+        purchase = PurchaseInvoice.objects.get()
+        item = PurchaseItem.objects.get(invoice=purchase)
+        post_purchase_return(
+            submission_key=uuid4(), invoice_id=purchase.pk, return_date=date(2026, 11, 29),
+            reason="EXCESS", notes="Full return", lines=[PurchaseReturnLine(item.pk, 1, 0)],
+        )
+        exp = expenses_for_range(self.tenant.pk, date(2026, 11, 1), date(2026, 11, 30))
+        clear_tenant_context()
+
+        self.assertEqual(exp.net_purchases_taxable, Decimal("0.00"))
+        self.assertEqual(exp.net_input_gst, Decimal("0.00"))
+        self.assertEqual(exp.freight_and_adjustments, Decimal("0.00"))
+        self.assertEqual(exp.round_off, Decimal("-0.20"))
+        self.assertEqual(exp.total_expenses, Decimal("-0.20"))
+        self.assertEqual(exp.return_note_count, 1)
+        self.assertEqual(
+            exp.net_purchases_taxable + exp.net_input_gst + exp.freight_and_adjustments + exp.round_off,
+            exp.total_expenses,
+        )
+
+    def test_pnl_profit_pct_uses_half_up_rounding(self):
+        from nmed.reports.pnl_service import PnLMonth
+
+        # 1.005 / 100 * 100 = 1.005% -> ROUND_HALF_UP gives 1.01% (not banker's 1.00%)
+        month = PnLMonth(
+            year=2026, month=11, revenue=Decimal("2000.00"), cogs=Decimal("1979.90"),
+            gross_profit=Decimal("20.10"), sales_net=Decimal("0"), purchase_net=Decimal("0"),
+        )
+        self.assertEqual(month.profit_pct, Decimal("1.01"))

@@ -15,6 +15,8 @@ def expiry_last_day(month: int, year: int) -> date:
     The last valid sale date equals this date.
     Stock is blocked from (expiry_date + 1 day) onwards.
     """
+    if isinstance(year, bool) or not isinstance(year, int) or year < 0 or (100 <= year < 1000):
+        raise ValueError(f"Invalid expiry year: {year}.")
     if year < 100:
         # Two-digit year: treat as 2000+
         year = 2000 + year
@@ -32,11 +34,13 @@ def parse_expiry_str(expiry_str: str) -> date:
     parts = expiry_str.split("/")
     if len(parts) != 2:
         raise ValueError(f"Invalid expiry format: '{expiry_str}'. Expected MM/YY.")
-    try:
-        month = int(parts[0])
-        year = int(parts[1])
-    except ValueError as exc:
-        raise ValueError(f"Invalid expiry format: '{expiry_str}'.") from exc
+    month_part, year_part = parts[0].strip(), parts[1].strip()
+    if not month_part.isdigit() or not year_part.isdigit() or len(year_part) not in (2, 4):
+        raise ValueError(f"Invalid expiry format: '{expiry_str}'.")
+    month = int(month_part)
+    year = int(year_part)
+    if len(year_part) == 4 and year < 1000:
+        raise ValueError(f"Invalid expiry year in '{expiry_str}'.")
     if not (1 <= month <= 12):
         raise ValueError(f"Invalid month {month} in expiry '{expiry_str}'.")
     return expiry_last_day(month, year)
@@ -70,3 +74,25 @@ def fy_end(fy: str) -> date:
     """Return the end date (March 31) of a financial year string like '2026-27'."""
     year = int(fy.split("-")[0]) + 1
     return date(year, 3, 31)
+
+
+def validate_bill_date(
+    bill_date: date,
+    *,
+    today: date,
+    latest_date: date | None = None,
+    label: str = "Bill date",
+) -> None:
+    """Validate that bill_date is not in the future, not in a closed FY, and monotonic if required."""
+    if bill_date > today:
+        raise ValueError(f"{label} cannot be in the future.")
+    current_fy_start = fy_start(financial_year_for(today))
+    if bill_date < current_fy_start:
+        raise ValueError(
+            f"{label} cannot be in a closed financial year (before {current_fy_start.isoformat()})."
+        )
+    if latest_date is not None and bill_date < latest_date:
+        raise ValueError(
+            f"{label} cannot be earlier than the latest finalised invoice date "
+            f"({latest_date.isoformat()}) in this financial year."
+        )

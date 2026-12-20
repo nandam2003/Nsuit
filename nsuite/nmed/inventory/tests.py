@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import Decimal
 from threading import Barrier
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -198,7 +199,10 @@ class OpeningStockTests(TestCase):
         url = reverse("batch_sale_rate", args=[batch.pk])
         self.assertContains(self.client.get(reverse("inventory_product", args=[self.product.pk])), url)
         self.assertContains(self.client.get(url), "Medicine / ABC")
-        self.assertRedirects(self.client.post(url, {"sale_rate": "6"}), reverse("inventory_list"))
+        self.assertRedirects(
+            self.client.post(url, {"sale_rate": "6"}),
+            reverse("inventory_product", args=[self.product.pk]),
+        )
         batch.refresh_from_db()
         self.assertEqual((batch.sale_rate, batch.current_qty), (Decimal("6"), 10))
         sales = self.client.get(reverse("sales_create"))
@@ -574,3 +578,99 @@ class InventorySuggestTests(TestCase):
         self.assertContains(resp, reverse("inventory_suggest"))
         self.assertContains(resp, 'id="sb-search-menu"')
         self.assertContains(resp, 'role="combobox"')
+
+    def test_expiry_counts_exclude_quarantined_batches_and_composite_low_stock(self):
+        from .alerts import expiry_counts
+
+        set_current_tenant(str(self.tenant.pk))
+        today = timezone.localdate()
+        self.kit.min_stock_level = 5
+        self.kit.save()
+        Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.para, batch_number="Q-EXP",
+            expiry_date=today - timedelta(days=2), mrp=Decimal("10"),
+            purchase_rate=Decimal("5"), sale_rate=Decimal("8"), current_qty=10, quarantine=True,
+        )
+        Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.para, batch_number="Q-CRIT",
+            expiry_date=today + timedelta(days=5), mrp=Decimal("10"),
+            purchase_rate=Decimal("5"), sale_rate=Decimal("8"), current_qty=10, quarantine=True,
+        )
+        Batch.unscoped_objects.create(
+            tenant=self.tenant, product=self.para, batch_number="Q-SHORT",
+            expiry_date=today + timedelta(days=60), mrp=Decimal("10"),
+            purchase_rate=Decimal("5"), sale_rate=Decimal("8"), current_qty=10, quarantine=True,
+        )
+        counts = expiry_counts(self.tenant, today=today)
+        # Only the non-quarantined LOT-7788 batch from setUp (+90d) is counted;
+        # the 3 quarantined batches and composite kit with min_stock_level=5 are excluded.
+        self.assertEqual((counts.expired, counts.critical, counts.short, counts.low_stock), (0, 0, 1, 0))
+
+
+class ReorderSuggestionsTests(TestCase):
+    def setUp(self):
+        from nmed.billing.test_services import sale_fixtures
+
+        self.tenant, self.customer, self.product, self.batch, _ = sale_fixtures()
+        self.other_tenant, _, self.other_product, _, _ = sale_fixtures()
+        self.user = get_user_model().objects.create_user(
+            username="inv-reader", role="READONLY", tenant=self.tenant
+        )
+
+    def tearDown(self):
+        clear_tenant_context()
+
+    def test_velocity_reorder_accounts_for_sales_free_qty_returns_and_min_level(self):
+        from nmed.billing.models import SalesItem
+        from nmed.billing.return_service import ReturnLine, post_sales_return
+        from nmed.billing.services import SalesLine, post_sale
+        from nmed.catalog.models import Product, ProductComponent
+
+        from .reorder_service import reorder_suggestions
+
+        set_current_tenant(str(self.tenant.pk))
+        today = date(2026, 11, 30)
+        # Sell 20 paid + 4 free = 24 units, then return 4 paid = 20 net sold over 30d
+        with patch("nmed.billing.services.timezone.localdate", return_value=today):
+            inv = post_sale(
+                submission_key=uuid4(), customer_id=self.customer.pk, bill_date=today,
+                invoice_type="TAX_INVOICE", payment_mode="CREDIT",
+                lines=[SalesLine(product_id=self.product.pk, batch_id=self.batch.pk,
+                                 quantity=20, free_quantity=4, rate=Decimal("50"), discount_pct=Decimal("0"))],
+            )
+        item = SalesItem.objects.get(invoice=inv)
+        post_sales_return(
+            submission_key=uuid4(), invoice_id=inv.pk, return_date=today,
+            reason="Excess", lines=[ReturnLine(item.pk, 4, 0, False)],
+        )
+        # Batch went 50 -> 26 -> 30 sellable. Target for 60d cover = ceil(20/30 * 60) = 40 -> suggest 10.
+        slow = Product.unscoped_objects.create(
+            tenant=self.tenant, manufacturer=self.product.manufacturer,
+            name="Slow Min Stock", gst_rate="12", min_stock_level=15,
+        )
+        kit = Product.unscoped_objects.create(
+            tenant=self.tenant, manufacturer=self.product.manufacturer,
+            name="Excluded Kit", gst_rate="12", is_composite=True, min_stock_level=50,
+        )
+        ProductComponent.unscoped_objects.create(
+            tenant=self.tenant, parent=kit, component=self.product, quantity=2,
+        )
+        rows = reorder_suggestions(self.tenant.pk, lookback_days=30, cover_days=60, today=today)
+        by_product = {row.product.pk: row for row in rows}
+        self.assertNotIn(kit.pk, by_product)
+        self.assertNotIn(self.other_product.pk, by_product)
+        self.assertEqual(by_product[slow.pk].suggested_qty, 15)
+        self.assertEqual(by_product[slow.pk].urgency, "CRITICAL")
+        med = by_product[self.product.pk]
+        self.assertEqual((med.sellable_qty, med.net_sold_qty, med.target_stock, med.suggested_qty), (30, 20, 40, 10))
+        self.assertEqual(med.avg_daily_sales, Decimal("0.67"))
+        self.assertEqual(med.days_of_cover, Decimal("45.00"))
+
+        clear_tenant_context()
+        self.client.force_login(self.user)
+        with patch("nmed.inventory.reorder_service.timezone.localdate", return_value=today):
+            resp = self.client.get(reverse("reorder_suggestions"), {"days": "30", "cover": "60"})
+        self.assertContains(resp, "Medicine")
+        self.assertContains(resp, "Slow Min Stock")
+        self.assertNotContains(resp, "Excluded Kit")
+        self.assertEqual(self.client.get(reverse("reorder_suggestions"), {"days": "999"}).status_code, 400)

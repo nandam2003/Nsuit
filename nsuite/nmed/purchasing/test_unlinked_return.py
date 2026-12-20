@@ -63,7 +63,11 @@ class UnlinkedExpiryReturnTests(TestCase):
         self.client.force_login(user)
         url = reverse("unlinked_expiry_return", args=[self.batch.pk])
         rendered = self.client.get(url)
-        discount = rendered.context["form"]["discount_pct"]
+        form = rendered.context["form"]
+        self.assertEqual(form.initial["quantity"], 100)
+        self.assertEqual(form.initial["rate"], Decimal("4"))
+        self.assertEqual(form.initial["gst_rate"], Decimal("12"))
+        discount = form["discount_pct"]
         self.assertFalse(discount.field.required)
         self.assertNotIn("required", str(discount))
         response = self.client.post(url, {

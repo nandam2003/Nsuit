@@ -6,16 +6,17 @@ from uuid import UUID
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 from nsuite_core.context import get_current_tenant_id
 from nsuite_core.snapshots import agency_snapshot, party_snapshot
-from nsuite_core.utils.dates import financial_year_for
+from nsuite_core.utils.dates import financial_year_for, fy_start, validate_bill_date
 from nsuite_core.utils.money import round2
 
 from nmed.catalog.models import Product, ProductComponent
 from nmed.inventory.models import Batch, StockMovement
 from nmed.ledger.models import PartyLedgerEntry
-from nmed.ledger.services import post_party_entry
+from nmed.ledger.services import party_current_balance, post_party_entry
 from nmed.parties.models import Party
 from nmed.tenants.models import InvoiceSequence, Tenant
 
@@ -170,6 +171,21 @@ def post_sale(
         components_by_parent.setdefault(comp.parent_id, []).append(comp)
 
     today = timezone.localdate()
+    current_fy_start = fy_start(financial_year_for(today))
+    latest_bill_date = SalesInvoice.objects.filter(
+        status=SalesInvoice.Status.FINAL,
+        bill_date__gte=current_fy_start,
+        bill_date__lte=today,
+    ).aggregate(latest=Max("bill_date"))["latest"]
+    try:
+        validate_bill_date(
+            bill_date,
+            today=today,
+            latest_date=latest_bill_date,
+            label="Bill date",
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
     fefo_product_ids = {
         comp.component_id
         for pid, comps in components_by_parent.items()
@@ -317,6 +333,17 @@ def post_sale(
         )
     except ValueError as exc:
         raise ValidationError(str(exc)) from exc
+    if (
+        tenant.enforce_credit_limit
+        and payment_mode == SalesInvoice.PaymentMode.CREDIT
+        and customer.credit_limit > 0
+    ):
+        projected_balance = party_current_balance(customer, as_of=today) + amounts.net
+        if projected_balance > customer.credit_limit:
+            raise ValidationError(
+                f"Credit limit exceeded for {customer.name}: projected balance "
+                f"₹{projected_balance:.2f} exceeds limit ₹{customer.credit_limit:.2f}."
+            )
     year = financial_year_for(bill_date)
     sequence, _ = InvoiceSequence.objects.get_or_create(
         tenant=tenant, financial_year=year, series_type=InvoiceSequence.SeriesType.SALE,

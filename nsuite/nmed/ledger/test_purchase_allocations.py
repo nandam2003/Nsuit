@@ -82,6 +82,42 @@ class PurchaseAllocationTests(TestCase):
         self.assertEqual(report.context["purchase_ageing"][0][1], Decimal("304"))
         self.assertContains(report, "31-60")
 
+    def test_outstanding_surfaces_unlinked_expiry_debit_notes(self):
+        from datetime import timedelta
+
+        from nmed.inventory.models import Batch
+        from nmed.purchasing.return_service import post_unlinked_expiry_return
+
+        batch = Batch.objects.get()
+        batch.expiry_date = date(2026, 11, 20)
+        batch.save()
+        note = post_unlinked_expiry_return(
+            submission_key=uuid4(), supplier_id=self.supplier.pk, batch_id=batch.pk,
+            return_date=date(2026, 11, 29), invoice_type="TAX_INVOICE", quantity=2,
+            rate=Decimal("50"), discount_pct=Decimal("0"), gst_rate=Decimal("12"),
+            notes="Expired stock",
+        )
+        clear_tenant_context()
+        user = get_user_model().objects.create_user(username="acc-unlinked", tenant=self.tenant, role="ACCOUNTANT")
+        self.client.force_login(user)
+        with patch("nmed.ledger.views.timezone.localdate", return_value=date(2026, 11, 30) + timedelta(days=1)):
+            report = self.client.get(reverse("outstanding"))
+        self.assertEqual(report.context["unlinked_purchase_returns"], [note])
+        self.assertEqual(report.context["unlinked_purchase_return_total"], Decimal("112.00"))
+        self.assertContains(report, "Unlinked Expiry Debit Notes")
+        self.assertContains(report, note.debit_note_number)
+        self.assertContains(report, "112.00")
+
+    def test_voucher_create_prefills_purchase_invoice_from_query_param(self):
+        clear_tenant_context()
+        user = get_user_model().objects.create_user(username="acc-prefill", tenant=self.tenant, role="ACCOUNTANT")
+        self.client.force_login(user)
+        response = self.client.get(f"{reverse('voucher_create')}?purchase_invoice={self.invoice.pk}")
+        initial = response.context["form"].initial
+        self.assertEqual(initial["voucher_type"], "PAYMENT")
+        self.assertEqual(initial["party"], str(self.supplier.pk))
+        self.assertEqual(initial["purchase_invoice"], str(self.invoice.pk))
+
 
 @skipUnlessDBFeature("has_select_for_update")
 class PurchaseAllocationConcurrencyTests(TransactionTestCase):
